@@ -54,6 +54,16 @@ When a new version is ready, a pink box that says **Update ready** shows in the 
 - Your videos and plans are saved in the `Drop Room\data` folder inside your user folder. Back that folder up if it matters to you.
 - It does not post for you yet. The Calendar is your plan. You post, then mark it posted.
 
-## Mac
+## Install it (Mac). Takes about 10 minutes.
 
-Install Node.js and ffmpeg, download this repository, open Terminal in the folder, and run `node server.js`.
+**Step 1.** Press **Command and Space**, type **Terminal**, and press **Return**. A window opens.
+
+**Step 2.** Copy the line below. Click inside the Terminal window, paste it, and press **Return**.
+
+```
+bash <(curl -fsSL https://raw.githubusercontent.com/PINCHsocials/drop-room/main/install.sh)
+```
+
+**Step 3.** Wait. If it asks for your Mac password, type it and press **Return**. The letters do not show while you type, and that is normal. When you see **All done**, Drop Room opens in your browser by itself.
+
+From now on, double click **Drop Room** on your Desktop to start it. If your Mac says it cannot open it, right click the icon, choose **Open**, then choose **Open** again. Keep the Terminal window open while you use the app.
