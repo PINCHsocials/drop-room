@@ -8,17 +8,22 @@ const { spawn, execFile } = require('child_process');
 
 module.exports = function createSpace(DATA, C) {
 const { FFMPEG, FFPROBE, FONT_SRC, VIDEO_EXT, AUDIO_EXT } = C;
-for (const d of ['', 'thumbs', 'renders', 'covers', 'tmp']) fs.mkdirSync(path.join(DATA, d), { recursive: true });
+for (const d of ['', 'thumbs', 'renders', 'covers', 'tmp', 'inbox']) fs.mkdirSync(path.join(DATA, d), { recursive: true });
 
 // ---------- tiny database (one JSON file) ----------
 const DB_FILE = path.join(DATA, 'db.json');
 const defaults = () => ({
-  settings: { footageDirs: [], musicDir: '', fontFile: '', quality: '1080', secPerClip: 4, brand: {} },
-  clips: {}, projects: {}, calendar: [], stats: [], rules: [], covers: [], lastSheet: [], library: [], libFolders: [], ideas: []
+  settings: { footageDirs: [], musicDir: '', fontFile: '', quality: '1080', secPerClip: 4, brand: {}, brands: [], weekly: { on: false, count: 5, day: 'Monday' }, weeklyStats: { on: false } },
+  clips: {}, projects: {}, calendar: [], stats: [], rules: [], covers: [], lastSheet: [], library: [], libFolders: [], ideas: [], hidden: {}, transcripts: {}
 });
 let db = defaults();
 try { db = Object.assign(defaults(), JSON.parse(fs.readFileSync(DB_FILE, 'utf8'))); } catch (e) { /* first run */ }
 db.settings = Object.assign(defaults().settings, db.settings);
+// older versions kept one brand per space: turn it into the first brand in the list
+if (!Array.isArray(db.settings.brands)) db.settings.brands = [];
+if (!db.settings.brands.length && db.settings.brand && Object.values(db.settings.brand).some(v => v && v !== '#ffffff')) {
+  db.settings.brands.push(Object.assign({ id: 'b_main' }, db.settings.brand));
+}
 let saveTimer = null;
 function save() {
   clearTimeout(saveTimer);
@@ -114,7 +119,7 @@ async function runScan() {
         try {
           const st = fs.statSync(f);
           const id = crypto.createHash('sha1').update(f + '|' + st.size + '|' + Math.round(st.mtimeMs)).digest('hex').slice(0, 12);
-          if (!db.clips[id]) {
+          if (!db.clips[id] && !(db.hidden && db.hidden[id])) {
             const p = await probe(f);
             const date = p.created ? new Date(p.created) : new Date(st.mtimeMs);
             db.clips[id] = {
@@ -123,7 +128,7 @@ async function runScan() {
               date: (isNaN(date) ? new Date(st.mtimeMs) : date).toISOString(), tags: ''
             };
           }
-          await makeThumb(id, f, db.clips[id].dur);
+          if (db.clips[id]) await makeThumb(id, f, db.clips[id].dur);
         } catch (e) { scan.errors.push(path.basename(f) + ': ' + String(e.message).slice(0, 120)); }
         scan.done++;
       }
@@ -139,6 +144,101 @@ async function runScan() {
   scan.running = false; scan.current = '';
 }
 
+// ---------- transcription (whisper.cpp, free, runs on this computer) ----------
+const https = require('https');
+const SHARED = (global.__dropRoomShared = global.__dropRoomShared || { setup: { state: 'idle', msg: '', pct: 0 } });
+const TOOLS = path.join(path.dirname(path.dirname(DATA)), 'tools');
+const MODEL_URL = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin';
+const WHISPER_FALLBACK = 'https://github.com/ggml-org/whisper.cpp/releases/download/v1.8.2/whisper-bin-x64.zip';
+function findFile(dir, names, depth = 0) {
+  try {
+    for (const n of fs.readdirSync(dir, { withFileTypes: true })) {
+      const f = path.join(dir, n.name);
+      if (n.isFile() && names.includes(n.name.toLowerCase())) return f;
+    }
+    if (depth < 4) for (const n of fs.readdirSync(dir, { withFileTypes: true })) if (n.isDirectory()) { const r = findFile(path.join(dir, n.name), names, depth + 1); if (r) return r; }
+  } catch (e) { /* none */ }
+  return '';
+}
+function whisperExe() { return process.env.DROP_ROOM_WHISPER || findFile(path.join(TOOLS, 'whisper'), ['whisper-cli.exe', 'whisper-cli', 'main.exe']); }
+function whisperModel() { const m = process.env.DROP_ROOM_WHISPER_MODEL || path.join(TOOLS, 'models', 'ggml-base.bin'); try { return fs.statSync(m).size > 50e6 || process.env.DROP_ROOM_WHISPER_MODEL ? m : ''; } catch (e) { return ''; } }
+const trReady = () => !!(whisperExe() && whisperModel());
+function download(url, dest, onPct, redirects = 0) {
+  return new Promise((resolve, reject) => {
+    if (redirects > 8) return reject(new Error('Too many redirects'));
+    const req = https.get(url, { headers: { 'User-Agent': 'drop-room' } }, res => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) { res.resume(); return resolve(download(new URL(res.headers.location, url).href, dest, onPct, redirects + 1)); }
+      if (res.statusCode !== 200) { res.resume(); return reject(new Error('Download failed (' + res.statusCode + ') from ' + new URL(url).host)); }
+      const total = Number(res.headers['content-length'] || 0); let got = 0;
+      const w = fs.createWriteStream(dest);
+      res.on('data', d => { got += d.length; if (total && onPct) onPct(got / total); });
+      res.pipe(w);
+      w.on('finish', () => w.close(() => resolve(dest)));
+      w.on('error', reject); res.on('error', reject);
+    });
+    req.on('error', reject);
+    req.setTimeout(60000, () => req.destroy(new Error('The download stalled')));
+  });
+}
+async function unzipTo(zip, dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  if (process.platform === 'win32') await run('powershell', ['-NoProfile', '-Command', `Expand-Archive -LiteralPath '${zip.replace(/'/g, "''")}' -DestinationPath '${dir.replace(/'/g, "''")}' -Force`]);
+  else await run('unzip', ['-o', '-q', zip, '-d', dir]);
+}
+async function setupTranscription() {
+  const S0 = SHARED.setup;
+  if (S0.state === 'running') return;
+  Object.assign(S0, { state: 'running', msg: 'Starting...', pct: 0, error: '' });
+  try {
+    fs.mkdirSync(path.join(TOOLS, 'models'), { recursive: true });
+    if (!whisperExe()) {
+      S0.msg = 'Downloading the transcription program (about 10 MB)...';
+      let url = WHISPER_FALLBACK;
+      try {
+        const rel = await new Promise((resolve, reject) => https.get('https://api.github.com/repos/ggml-org/whisper.cpp/releases/latest', { headers: { 'User-Agent': 'drop-room' } }, r => { let b = ''; r.on('data', d => b += d); r.on('end', () => { try { resolve(JSON.parse(b)); } catch (e) { reject(e); } }); }).on('error', reject));
+        const a = (rel.assets || []).find(x => x.name === 'whisper-bin-x64.zip'); if (a) url = a.browser_download_url;
+      } catch (e) { /* use the fallback link */ }
+      const zip = path.join(TOOLS, 'whisper.zip');
+      await download(url, zip, p => { S0.pct = p * 0.1; });
+      S0.msg = 'Unpacking...'; await unzipTo(zip, path.join(TOOLS, 'whisper')); fs.unlinkSync(zip);
+      if (!whisperExe()) throw new Error('The transcription program did not unpack the way I expected.');
+    }
+    if (!whisperModel()) {
+      S0.msg = 'Downloading the speech model (about 150 MB). This is the long part...';
+      const tmp = path.join(TOOLS, 'models', 'ggml-base.bin.part');
+      await download(MODEL_URL, tmp, p => { S0.pct = 0.1 + p * 0.9; S0.msg = 'Downloading the speech model... ' + Math.round(p * 100) + '%'; });
+      fs.renameSync(tmp, path.join(TOOLS, 'models', 'ggml-base.bin'));
+    }
+    Object.assign(S0, { state: 'done', msg: 'Ready', pct: 1 });
+  } catch (e) { Object.assign(S0, { state: 'error', msg: '', error: String(e.message || e).slice(0, 300) }); }
+}
+const trq = { running: false, ids: [], total: 0, done: 0, current: '', errors: [] };
+async function transcribeClip(id, lang) {
+  const c = db.clips[id]; if (!c || !fs.existsSync(c.file)) throw new Error('clip file not found');
+  if (c.hasAudio === false) throw new Error('has no sound');
+  const wav = path.join(DATA, 'tmp', id + '.wav'), outp = path.join(DATA, 'tmp', 'tr_' + id);
+  await run(FFMPEG, ['-y', '-i', c.file, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', wav], { timeout: 30 * 60000 });
+  const exe = whisperExe();
+  await run(exe, ['-m', whisperModel(), '-f', wav, '-oj', '-of', outp, '-l', lang || 'en', '-np'], { cwd: path.dirname(exe), timeout: 60 * 60000 });
+  const j = JSON.parse(fs.readFileSync(outp + '.json', 'utf8'));
+  const segs = (j.transcription || []).map(s => ({ s: Math.round(((s.offsets && s.offsets.from) || 0) / 100) / 10, e: Math.round(((s.offsets && s.offsets.to) || 0) / 100) / 10, t: String(s.text || '').trim() }))
+    .filter(x => x.t && !/^[\[(].*[\])]$/.test(x.t));
+  db.transcripts = db.transcripts || {};
+  db.transcripts[id] = { lang: lang || 'en', at: new Date().toISOString(), segs };
+  try { fs.unlinkSync(wav); fs.unlinkSync(outp + '.json'); } catch (e) { /* ignore */ }
+  save();
+}
+async function runTranscribeQueue(lang) {
+  if (trq.running) return;
+  trq.running = true;
+  while (trq.ids.length) {
+    const id = trq.ids.shift(); trq.current = db.clips[id] ? db.clips[id].name : '';
+    try { await transcribeClip(id, lang); } catch (e) { trq.errors.push((trq.current || id) + ': ' + String(e.message).slice(0, 120)); }
+    trq.done++;
+  }
+  trq.running = false; trq.current = '';
+}
+
 // ---------- rendering ----------
 const jobs = new Map();
 
@@ -150,6 +250,7 @@ function atempoChain(s) {
   return parts.map(p => 'atempo=' + p).join(',');
 }
 
+const TRANSITIONS = ['fade', 'fadeblack', 'fadewhite', 'dissolve', 'wipeleft', 'wiperight', 'slideleft', 'slideright', 'circleopen', 'circleclose', 'smoothleft', 'zoomin', 'pixelize', 'radial'];
 function projectPlan(p) {
   const items = (p.items || []).map(it => {
     const c = db.clips[it.clipId];
@@ -161,8 +262,13 @@ function projectPlan(p) {
     const speed = clamp(num(it.speed, 1) || 1, 0.25, 8);
     return { clip: c, inn, out, speed, mute: !!it.mute, outDur: (out - inn) / speed };
   }).filter(Boolean);
-  const total = items.reduce((a, b) => a + b.outDur, 0);
-  return { items, total };
+  let T = 0;
+  const tr = p.transition || {};
+  if (TRANSITIONS.includes(tr.type) && items.length > 1) T = clamp(num(tr.dur, 0.5), 0.2, 2);
+  if (T) T = Math.min(T, Math.min(...items.map(i => i.outDur)) / 2.5);
+  if (T < 0.15) T = 0;
+  const total = items.reduce((a, b) => a + b.outDur, 0) - T * Math.max(0, items.length - 1);
+  return { items, total, T, tType: tr.type };
 }
 
 function startRender(p, q) {
@@ -189,7 +295,15 @@ function startRender(p, q) {
       f.push(`anullsrc=r=48000:cl=stereo,atrim=duration=${it.outDur.toFixed(3)},asetpts=PTS-STARTPTS[a${i}]`);
     }
   });
-  f.push(plan.items.map((_, i) => `[v${i}][a${i}]`).join('') + `concat=n=${plan.items.length}:v=1:a=1[vc][ac]`);
+  if (plan.T) {
+    let acc = plan.items[0].outDur, vprev = 'v0', aprev = 'a0';
+    for (let i = 1; i < plan.items.length; i++) {
+      const last = i === plan.items.length - 1, off = (acc - plan.T).toFixed(3);
+      f.push(`[${vprev}][v${i}]xfade=transition=${plan.tType}:duration=${plan.T.toFixed(3)}:offset=${off}[${last ? 'vc' : 'xv' + i}]`);
+      f.push(`[${aprev}][a${i}]acrossfade=d=${plan.T.toFixed(3)}[${last ? 'ac' : 'xa' + i}]`);
+      vprev = 'xv' + i; aprev = 'xa' + i; acc += plan.items[i].outDur - plan.T;
+    }
+  } else f.push(plan.items.map((_, i) => `[v${i}][a${i}]`).join('') + `concat=n=${plan.items.length}:v=1:a=1[vc][ac]`);
 
   let vlabel = 'vc';
   const hasFont = fs.existsSync(FONT_SRC) || (db.settings.fontFile && fs.existsSync(db.settings.fontFile));
@@ -201,7 +315,7 @@ function startRender(p, q) {
     fs.writeFileSync(path.join(dir, 'title.txt'), String(p.title), 'utf8');
     const ts = clamp(num(p.titleSecs, 3), 1, 10);
     const fs_ = Math.round(H * (p.aspect === '9:16' ? 0.045 : 0.075));
-    f.push(`[${vlabel}]drawtext=fontfile=font.ttf:textfile=title.txt:fontcolor=${titleColor()}:fontsize=${fs_}:x=(w-text_w)/2:y=(h-text_h)/2:borderw=3:bordercolor=black@0.35:` +
+    f.push(`[${vlabel}]drawtext=fontfile=font.ttf:textfile=title.txt:fontcolor=${titleColor(p.brandId)}:fontsize=${fs_}:x=(w-text_w)/2:y=(h-text_h)/2:borderw=3:bordercolor=black@0.35:` +
       `shadowcolor=black@0.4:shadowx=3:shadowy=3:alpha='if(lt(t,0.5),t/0.5,if(lt(t,${ts}),1,max(0,1-(t-${ts})/0.6)))'[vt]`);
     vlabel = 'vt';
   }
@@ -228,6 +342,13 @@ function startRender(p, q) {
     f.push(`[${nIn}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${clamp(num(p.vo.volume, 1), 0, 3)}[vo]`);
     mix.push('vo'); nIn++;
   }
+  (Array.isArray(p.sfx) ? p.sfx : []).slice(0, 20).forEach((s, k) => {
+    if (!s || !s.file || !fs.existsSync(s.file)) return;
+    args.push('-i', s.file);
+    const ms = Math.max(0, Math.round(num(s.at, 0) * 1000));
+    f.push(`[${nIn}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${clamp(num(s.volume, 1), 0, 3)},adelay=${ms}|${ms}[sx${k}]`);
+    mix.push('sx' + k); nIn++;
+  });
   if (mix.length) {
     f.push(`[ac]${mix.map(m => '[' + m + ']').join('')}amix=inputs=${mix.length + 1}:duration=first:dropout_transition=2:normalize=0[am]`);
     alabel = 'am';
@@ -426,7 +547,42 @@ async function libThumb(id, file, dur) {
   const t = Math.min(2, Math.max(0, (dur || 4) * 0.2));
   await run(FFMPEG, ['-y', '-v', 'error', '-ss', String(t), '-i', file, '-frames:v', '1', '-vf', 'scale=360:-2', '-q:v', '5', out]);
 }
-function titleColor() { const c = (db.settings.brand || {}).titleColor; return /^#[0-9a-fA-F]{6}$/.test(c || '') ? '0x' + c.slice(1) : 'white'; }
+function importInbox() {
+  const dir = path.join(DATA, 'inbox');
+  let files = [];
+  try { files = fs.readdirSync(dir).filter(f => /\.json$/i.test(f)); } catch (err) { return; }
+  let added = 0, gotStats = false, gotIdeas = false;
+  for (const f of files) {
+    const full = path.join(dir, f);
+    try {
+      const j = JSON.parse(fs.readFileSync(full, 'utf8'));
+      if (Array.isArray(j.rows)) {
+        for (const r of j.rows) {
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(String(r.date || j.date || ''))) continue;
+          const date = String(r.date || j.date);
+          const platform = String(r.platform || 'YouTube'), brand = String(r.brand || j.brand || '').slice(0, 60);
+          if (db.stats.some(x => x.date === date && x.platform === platform && (x.brand || '') === brand)) continue;
+          db.stats.push({ id: uid('s_'), date, platform, followers: num(r.followers), views: num(r.views), likes: num(r.likes), note: String(r.note || '').slice(0, 200), brand, fromClaude: true });
+          gotStats = true;
+        }
+        db.stats.sort((a, b2) => a.date.localeCompare(b2.date));
+        fs.renameSync(full, full.replace(/\.json$/i, '.done'));
+        continue;
+      }
+      const week = /^\d{4}-\d{2}-\d{2}$/.test(String(j.week || '')) ? j.week : new Date().toISOString().slice(0, 10);
+      db.ideas = db.ideas || [];
+      for (const i of Array.isArray(j.ideas) ? j.ideas : []) {
+        const title = String(i.title || '').trim().slice(0, 200);
+        if (!title || db.ideas.some(x => x.title === title && x.week === week)) continue;
+        db.ideas.unshift({ id: uid('i_'), week, title, why: String(i.why || '').slice(0, 500), done: false, fromClaude: true, brand: String(i.brand || j.brand || '').slice(0, 60) });
+        gotIdeas = true;
+      }
+      fs.renameSync(full, full.replace(/\.json$/i, '.done'));
+    } catch (err) { try { fs.renameSync(full, full.replace(/\.json$/i, '.bad')); } catch (e2) { /* ignore */ } }
+  }
+  if (gotStats || gotIdeas) { if (gotStats) db.lastStatsAt = new Date().toISOString(); if (gotIdeas) db.lastIdeasAt = new Date().toISOString(); save(); }
+}
+function titleColor(brandId) { const bl = db.settings.brands || []; const c = ((bl.find(x => x.id === brandId) || bl[0] || {}).titleColor); return /^#[0-9a-fA-F]{6}$/.test(c || '') ? '0x' + c.slice(1) : 'white'; }
 function libFile(item) { return item.kind === 'render' ? path.join(DATA, 'renders', path.basename(item.render)) : item.file; }
 async function handle(req, res, p, u) {
   let m;
@@ -451,9 +607,10 @@ async function handle(req, res, p, u) {
 
     // api
     if (p === '/api/state') {
+      importInbox();
       return json(res, 200, {
         settings: db.settings, clips: Object.values(db.clips), projects: Object.values(db.projects),
-        calendar: db.calendar, stats: db.stats, rules: db.rules, covers: db.covers, scan, music: listMusic(), library: db.library, libFolders: db.libFolders, ideas: db.ideas,
+        calendar: db.calendar, stats: db.stats, rules: db.rules, covers: db.covers, scan, music: listMusic(), library: db.library, libFolders: db.libFolders, ideas: db.ideas, transcripts: db.transcripts || {}, lastIdeasAt: db.lastIdeasAt || '', lastStatsAt: db.lastStatsAt || '', dataDir: DATA,
         jobs: [...jobs.values()].map(j => ({ id: j.id, projectId: j.projectId, quality: j.quality, status: j.status, pct: j.pct, now: j.now, out: j.out, error: j.error })).slice(-10)
       });
     }
@@ -496,12 +653,25 @@ async function handle(req, res, p, u) {
       if (Array.isArray(b.footageDirs)) s.footageDirs = b.footageDirs.map(x => String(x).trim()).filter(Boolean);
       if (typeof b.musicDir === 'string') s.musicDir = b.musicDir.trim();
       if (typeof b.fontFile === 'string') s.fontFile = b.fontFile.trim();
-      if (b.brand && typeof b.brand === 'object') {
-        const out = {};
-        for (const k of ['name', 'vibe', 'audience', 'contentTypes', 'avoid', 'colors', 'titleStyle', 'captionStyle', 'musicVibe', 'trendFocus', 'hashtags', 'examples', 'platforms']) out[k] = String(b.brand[k] || '').slice(0, 1500);
-        out.titleColor = /^#[0-9a-fA-F]{6}$/.test(b.brand.titleColor || '') ? b.brand.titleColor : '#ffffff';
-        s.brand = out;
+      if (Array.isArray(b.brands)) {
+        const keep = new Set();
+        s.brands = b.brands.slice(0, 12).map(x => {
+          const out = {};
+          let id = String(x.id || '').replace(/[^\w]/g, '').slice(0, 20);
+          if (!id || keep.has(id)) id = uid('b_');
+          keep.add(id); out.id = id;
+          for (const k of ['name', 'vibe', 'audience', 'contentTypes', 'avoid', 'colors', 'titleStyle', 'captionStyle', 'editingStyle', 'musicVibe', 'trendFocus', 'hashtags', 'examples', 'platforms', 'accounts']) out[k] = String(x[k] || '').slice(0, 1500);
+          out.weeklyIdeas = x.weeklyIdeas === true || x.weeklyIdeas === 'true';
+          out.weeklyStats = x.weeklyStats === true || x.weeklyStats === 'true';
+          out.titleColor = /^#[0-9a-fA-F]{6}$/.test(x.titleColor || '') ? x.titleColor : '#ffffff';
+          return out;
+        });
       }
+      if (b.weekly && typeof b.weekly === 'object') {
+        const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+        s.weekly = { on: b.weekly.on === true, count: clamp(Math.round(num(b.weekly.count, 5)), 1, 20), day: days.includes(b.weekly.day) ? b.weekly.day : 'Monday' };
+      }
+      if (b.weeklyStats && typeof b.weeklyStats === 'object') s.weeklyStats = { on: b.weeklyStats.on === true };
       if (b.quality === '1080' || b.quality === '4k') s.quality = b.quality;
       if (b.secPerClip !== undefined) s.secPerClip = clamp(num(b.secPerClip, 4), 1, 60);
       save(); return json(res, 200, { ok: true });
@@ -522,6 +692,33 @@ async function handle(req, res, p, u) {
     }
     if (p === '/api/scan' && req.method === 'POST') { runScan(); return json(res, 200, { ok: true }); }
     if (p === '/api/scan/status') return json(res, 200, scan);
+    if (p === '/api/transcribe/status') return json(res, 200, { ready: trReady(), setup: SHARED.setup, queue: trq, lang: db.settings.trLang || 'en' });
+    if (p === '/api/transcribe/setup' && req.method === 'POST') { setupTranscription(); return json(res, 200, { ok: true }); }
+    if (p === '/api/transcribe/run' && req.method === 'POST') {
+      const b = await readBody(req);
+      if (!trReady()) return json(res, 400, { error: 'Set up transcription first.' });
+      const lang = ['en', 'es', 'auto'].includes(b.lang) ? b.lang : 'en';
+      db.settings.trLang = lang;
+      const ids = (Array.isArray(b.ids) ? b.ids : []).filter(i => db.clips[i] && !trq.ids.includes(i));
+      if (!trq.running) { trq.total = 0; trq.done = 0; trq.errors = []; }
+      trq.ids.push(...ids); trq.total += ids.length; save();
+      runTranscribeQueue(lang); return json(res, 200, { ok: true, queued: ids.length });
+    }
+    if (p === '/api/transcript/clear' && req.method === 'POST') { const b = await readBody(req); if (db.transcripts) delete db.transcripts[b.id]; save(); return json(res, 200, { ok: true }); }
+    if (p === '/api/clip/remove' && req.method === 'POST') {
+      const b = await readBody(req);
+      if (!db.hidden) db.hidden = {};
+      const impDir = path.resolve(path.join(DATA, 'imports'));
+      let n = 0, deleted = 0;
+      for (const id of (Array.isArray(b.ids) ? b.ids : [])) {
+        const c = db.clips[id]; if (!c) continue;
+        // only files Drop Room copied itself (the imports folder) are deleted from disk; your originals are never touched
+        try { const f = path.resolve(c.file); if (f.startsWith(impDir + path.sep) && fs.existsSync(f)) { fs.unlinkSync(f); deleted++; } } catch (e) { /* ignore */ }
+        try { fs.unlinkSync(path.join(DATA, 'thumbs', id + '.jpg')); } catch (e) { /* ignore */ }
+        db.hidden[id] = 1; delete db.clips[id]; if (db.transcripts) delete db.transcripts[id]; n++;
+      }
+      save(); return json(res, 200, { ok: true, removed: n, deleted });
+    }
     if (p === '/api/clip' && req.method === 'POST') {
       const b = await readBody(req);
       const c = db.clips[b.id]; if (!c) return json(res, 404, { error: 'no clip' });
@@ -561,12 +758,14 @@ async function handle(req, res, p, u) {
       if (req.method === 'DELETE') { delete db.projects[m[1]]; save(); return json(res, 200, { ok: true }); }
       if (req.method === 'POST') {
         const b = await readBody(req);
-        for (const k of ['name', 'title', 'srt', 'caption', 'products']) if (typeof b[k] === 'string') pr[k] = b[k];
+        for (const k of ['name', 'title', 'srt', 'caption', 'products', 'brandId']) if (typeof b[k] === 'string') pr[k] = b[k];
         if (b.aspect === '16:9' || b.aspect === '9:16') pr.aspect = b.aspect;
         if (b.fit === 'fit' || b.fit === 'fill') pr.fit = b.fit;
         if (b.titleSecs !== undefined) pr.titleSecs = clamp(num(b.titleSecs, 3), 1, 10);
         if (b.music) pr.music = { file: String(b.music.file || ''), volume: clamp(num(b.music.volume, 0.25), 0, 2) };
         if (b.vo) pr.vo = { file: String(b.vo.file || ''), volume: clamp(num(b.vo.volume, 1), 0, 3) };
+        if (b.transition && typeof b.transition === 'object') pr.transition = { type: TRANSITIONS.includes(b.transition.type) ? b.transition.type : 'none', dur: clamp(num(b.transition.dur, 0.5), 0.2, 2) };
+        if (Array.isArray(b.sfx)) pr.sfx = b.sfx.slice(0, 20).map(s => ({ file: String(s.file || ''), at: Math.max(0, num(s.at, 0)), volume: clamp(num(s.volume, 1), 0, 3) })).filter(s => s.file);
         if (Array.isArray(b.items)) pr.items = b.items.map(cleanItem);
         if (Array.isArray(b.notes)) pr.notes = b.notes.map(n => ({ id: n.id || uid('n_'), at: num(n.at, 0), text: String(n.text || '').slice(0, 500), done: !!n.done }));
         save(); return json(res, 200, pr);
@@ -609,7 +808,7 @@ async function handle(req, res, p, u) {
       const rows = Array.isArray(b.rows) ? b.rows : [b];
       for (const r of rows) {
         if (!/^\d{4}-\d{2}-\d{2}$/.test(String(r.date || ''))) continue;
-        db.stats.push({ id: uid('s_'), date: r.date, platform: String(r.platform || 'YouTube'), followers: num(r.followers), views: num(r.views), likes: num(r.likes), note: String(r.note || '').slice(0, 200) });
+        db.stats.push({ id: uid('s_'), date: r.date, platform: String(r.platform || 'YouTube'), followers: num(r.followers), views: num(r.views), likes: num(r.likes), note: String(r.note || '').slice(0, 200), brand: String(r.brand || '').slice(0, 60) });
       }
       db.stats.sort((a, b2) => a.date.localeCompare(b2.date)); save(); return json(res, 200, { ok: true });
     }
