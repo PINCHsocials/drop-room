@@ -118,6 +118,13 @@ body.personal .spaces { background: #e1ece6; }
 .idea { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .idea.done b { text-decoration: line-through; color: var(--muted); }
 @media (max-width: 900px) { #app { grid-template-columns: 1fr; } nav { position: static; height: auto; } .grid2, .grid3 { grid-template-columns: 1fr; } }
+/* privacy mode: hides footage pictures, names and playback so you can show the app to someone */
+body.hideclips img[src*="/media/thumb/"], body.hideclips img[src*="/media/libthumb/"], body.hideclips img[src*="/api/frame"], body.hideclips img[src*="/media/sheet"], body.hideclips img[src*="/media/cover/"], body.hideclips video { visibility: hidden; background: #e6dfe2; }
+body.hideclips img[src*="/media/thumb/"], body.hideclips img[src*="/media/libthumb/"], body.hideclips img[src*="/api/frame"], body.hideclips img[src*="/media/sheet"] { background: #e6dfe2; }
+body.hideclips .clip .nm, body.hideclips .clip input, body.hideclips .idea b, body.hideclips td b { filter: blur(7px); user-select: none; }
+.privbtn { margin: 14px 4px 0; width: calc(100% - 8px); font-size: 13px; }
+#micBtn { position: fixed; left: 228px; bottom: 16px; z-index: 40; box-shadow: 0 4px 14px rgba(0,0,0,.18); }
+#micBtn.live { background: #c0392b; color: #fff; }
 </style>
 </head>
 <body>
@@ -166,7 +173,7 @@ let health = null;
 const NAV = [
   ['today', 'Today', '☀'], ['find', 'Find footage', '⌕'], ['edit', 'Edit room', '✂'], ['calendar', 'Calendar', '▦'],
   ['shorts', 'Shorts & Reels', '▶'], ['videos', 'Videos', '▤'], ['ideas', 'Ideas', '✦'], ['brand', 'Brand vibe', '❀'], ['covers', 'Covers', '▣'], ['stats', 'Stats', '↗'],
-  ['--', 'Engine'], ['rules', 'Sorting rules', '≡'], ['settings', 'Settings', '⚙']
+  ['--', 'Engine'], ['rules', 'Sorting rules', '≡'], ['settings', 'Settings', '⚙'], ['help', 'How it works', '?']
 ];
 
 async function api(url, body, method) {
@@ -215,6 +222,9 @@ const proj = () => S.projects.find(p => p.id === curProject);
 function go(t) { if (LOCKED) return showLock(); tab = t; location.hash = t; render(); window.scrollTo(0, 0); }
 window.addEventListener('hashchange', () => { tab = (location.hash || '#today').slice(1); render(); });
 
+function toggleHide() { HIDE = !HIDE; try { localStorage.setItem('dr.hide', HIDE ? '1' : ''); } catch (e) { /* ignore */ } document.body.classList.toggle('hideclips', HIDE); renderNav(); const b = $('#hideBtn2'); if (b) { b.textContent = HIDE ? 'Show my footage' : 'Hide my footage'; b.classList.toggle('pri', HIDE); } }
+let HIDE = false; try { HIDE = !!localStorage.getItem('dr.hide'); } catch (e) { /* ignore */ }
+document.body.classList.toggle('hideclips', HIDE);
 function renderNav() {
   const running = (S.jobs || []).some(j => j.status === 'running');
   $('#nav').innerHTML = '<div class="brand"><div class="logo">D</div>Drop Room</div>'
@@ -222,6 +232,8 @@ function renderNav() {
     + NAV.map(n => n[0] === '--'
     ? `<div class="sec">${n[1]}</div>`
     : `<a data-t="${n[0]}" class="${tab === n[0] ? 'on' : ''}"><span>${n[2]}</span>${n[1]}${n[0] === 'edit' && running ? '<span class="badge">LIVE</span>' : ''}</a>`).join('');
+  $('#nav').insertAdjacentHTML('beforeend', `<button class="privbtn ${HIDE ? 'pri' : ''}" id="hideBtn">${HIDE ? '👁 Show my footage' : '🙈 Hide my footage'}</button>`);
+  $('#hideBtn').onclick = toggleHide;
   if (UPD && UPD.newer) $('#nav').insertAdjacentHTML('beforeend', `<div class="hint" style="margin:14px 4px 0;font-size:12px"><b>Update ready</b> (version ${esc(UPD.latest)}).<div style="margin-top:6px"><button class="sm pri" id="updNow">Update now</button></div></div>`);
   if ($('#updNow')) $('#updNow').onclick = doUpdate;
   $$('#nav a').forEach(a => a.onclick = () => go(a.dataset.t));
@@ -231,7 +243,7 @@ function renderNav() {
 async function render() {
   renderNav();
   if (LOCKED) return showLock();
-  const fn = { today: vToday, find: vFind, edit: vEdit, calendar: vCalendar, shorts: vShorts, videos: vVideos, ideas: vIdeas, brand: vBrand, covers: vCovers, stats: vStats, rules: vRules, settings: vSettings }[tab] || vToday;
+  const fn = { today: vToday, find: vFind, edit: vEdit, calendar: vCalendar, shorts: vShorts, videos: vVideos, ideas: vIdeas, brand: vBrand, help: vHelp, covers: vCovers, stats: vStats, rules: vRules, settings: vSettings }[tab] || vToday;
   $('#main').innerHTML = '';
   await fn($('#main'));
 }
@@ -263,6 +275,7 @@ async function vToday(m) {
   const hasFootage = S.clips.length > 0;
   m.innerHTML = `
   <div class="head"><div><h1>Today</h1><div class="sub">${new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</div></div></div>
+  <div class="hint" style="margin-bottom:16px">New here? Open <a href="#help">How it works</a> in the left menu. It explains every page in plain words.</div>
   ${!hasFootage ? `<div class="hint" style="margin-bottom:16px"><b>Start here.</b> Open Settings, add the folder your memory card or phone footage lives in, then press Scan on the Find footage page.</div>` : ''}
   <div class="grid3">
     <div class="card"><h3>Next up</h3>${next ? `<div class="stat" style="margin:8px 0 2px">${esc(next.title || 'Untitled')}</div><div class="muted">${esc(next.platform)} · ${next.date} at ${next.time} · <span class="pill ${next.status === 'approved' ? 'g' : ''}">${next.status}</span></div>` : '<div class="muted" style="margin-top:8px">Nothing scheduled. Plan something on the Calendar.</div>'}</div>
@@ -280,12 +293,14 @@ async function vToday(m) {
 }
 
 // ---------- FIND FOOTAGE ----------
+const TR = () => S.transcripts || {};
+const trText = id => (TR()[id] ? TR()[id].segs.map(s => s.t).join(' ') : '');
 function applyFilters() {
   const f = filt;
   const rule = S.rules.find(r => r.id === f.rule);
   return S.clips.filter(c => {
     if (c.missing) return false;
-    const hay = (c.name + ' ' + c.tags + ' ' + c.dir).toLowerCase();
+    const hay = (c.name + ' ' + c.tags + ' ' + c.dir + ' ' + trText(c.id)).toLowerCase();
     if (f.q && !f.q.toLowerCase().split(/\s+/).every(w => hay.includes(w))) return false;
     const d = c.date.slice(0, 10);
     if (f.from && d < f.from) return false;
@@ -318,9 +333,10 @@ async function vFind(m) {
   const noDirs = !(S.settings.footageDirs || []).length;
   m.innerHTML = `
   <div class="head"><div><h1>Find footage</h1><div class="sub">${S.clips.filter(c => !c.missing).length} clips found. Pick what you want in the video.</div></div>
-    <div class="row"><button id="upBtn">Add videos from this computer</button><button id="fldBtn">Add a folder</button><button class="pri" id="scanBtn" ${noDirs ? 'disabled' : ''}>Scan footage folders</button></div><input type="file" id="upFile" accept="video/*,.mov,.mp4,.mkv,.mts,.m4v,.avi" multiple style="display:none"></div>
+    <div class="row"><button id="hideBtn2" class="${HIDE ? 'pri' : ''}">${HIDE ? 'Show my footage' : 'Hide my footage'}</button><button id="upBtn">Add videos from this computer</button><button id="fldBtn">Add a folder</button><button class="pri" id="scanBtn" ${noDirs ? 'disabled' : ''}>Scan footage folders</button></div><input type="file" id="upFile" accept="video/*,.mov,.mp4,.mkv,.mts,.m4v,.avi" multiple style="display:none"></div>
   <div id="drop" class="hint" style="margin-bottom:14px;text-align:center">Drag videos here from your computer, or press Add videos. Memory card or phone? Press Add a folder and pick the card (for example D:\\DCIM).</div>
   <div id="upCard" class="card" style="display:none"></div>
+  <div id="trCard"></div>
   ${noDirs ? '<div class="hint" style="margin-bottom:14px">No footage folder yet. Go to <a href="#settings">Settings</a> and add your memory card or phone folder.</div>' : ''}
   <div class="card" id="scanCard" style="display:${S.scan.running ? 'block' : 'none'}"><b>Reading your clips...</b> <span id="scanTxt" class="muted small"></span><div class="bar" style="margin-top:8px"><i id="scanBar"></i></div></div>
   ${mk.length ? `<div class="card"><h3 style="margin-bottom:10px">When you filmed</h3><div class="months" style="margin-bottom:22px">${mk.map(k => `<div data-m="${k}" class="${filt.month === k ? 'on' : ''}" style="height:${Math.max(10, months[k] / mx * 100)}%" title="${months[k]} clips"><span>${k.slice(2)}</span></div>`).join('')}</div></div>` : ''}
@@ -338,7 +354,7 @@ async function vFind(m) {
     <div class="clip ${sel.has(c.id) ? 'sel' : ''}" data-id="${c.id}">
       <img loading="lazy" src="${B()}/media/thumb/${c.id}.jpg" alt="">
       <div class="meta"><div class="nm">${esc(c.name)}</div><div class="muted">${c.date.slice(0, 10)} · ${fmt(c.dur)}${c.hasAudio ? '' : ' · no audio'}</div>
-      <input data-tag="${c.id}" placeholder="what's in it?" value="${esc(c.tags)}"></div></div>`).join('') || '<div class="muted">No clips match.</div>'}</div>
+      <input data-tag="${c.id}" placeholder="what's in it?" value="${esc(c.tags)}"><div class="row" style="margin-top:6px;gap:6px">${TR()[c.id] ? `<button class="sm" data-tr="${c.id}">Words</button>` : ''}<button class="sm danger" data-rm="${c.id}">Remove</button></div></div></div>`).join('') || '<div class="muted">No clips match.</div>'}</div>
   ${list.length > 300 ? `<p class="muted small">Showing the first 300. Narrow the dates or search to see the rest.</p>` : ''}
   <div class="stick" id="selbar" style="display:${sel.size ? 'block' : 'none'}"></div>`;
 
@@ -378,15 +394,112 @@ async function vFind(m) {
   $('#selAll').onclick = () => { list.forEach(c => sel.add(c.id)); render(); };
   $('#selNone').onclick = () => { sel.clear(); render(); };
   $$('.clip').forEach(el => el.onclick = e => {
-    if (e.target.tagName === 'INPUT') return;
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'BUTTON') return;
     const id = el.dataset.id; sel.has(id) ? sel.delete(id) : sel.add(id);
     el.classList.toggle('sel'); drawSelbar();
   });
   $$('[data-tag]').forEach(i => i.onchange = async () => { await api('/api/clip', { id: i.dataset.tag, tags: i.value }); const c = clipById(i.dataset.tag); if (c) c.tags = i.value; });
+  $$('[data-rm]').forEach(b => b.onclick = e => { e.stopPropagation(); removeClips([b.dataset.rm]); });
+  $$('[data-tr]').forEach(b => b.onclick = e => { e.stopPropagation(); transcriptModal(b.dataset.tr); });
+  if ($('#hideBtn2')) $('#hideBtn2').onclick = toggleHide;
+  mountTranscribeCard();
   drawSelbar();
   if (S.scan.running) pollScan();
 }
 
+
+// ---------- WORDS: transcripts, search by wording, cut by wording ----------
+let TRS = null;
+async function mountTranscribeCard() {
+  const box = $('#trCard'); if (!box) return;
+  let st; try { st = await api('/api/transcribe/status'); } catch (e) { return; }
+  TRS = st;
+  const have = Object.keys(TR()).length, noTr = S.clips.filter(c => !c.missing && !TR()[c.id]);
+  if (!st.ready) {
+    const su = st.setup || {};
+    box.innerHTML = `<div class="card"><h3 style="margin-bottom:4px">Words: turn talking into text (free)</h3>
+      <div class="small muted" style="margin:4px 0 10px">Drop Room can write out what people say in each clip. Then you can search your footage by words and cut a video by picking lines. It runs on your own computer, nothing is uploaded. It needs a one time download of about 150 MB.</div>
+      ${su.state === 'running' ? `<div class="bar"><i style="width:${Math.round((su.pct || 0) * 100)}%"></i></div><div class="small muted" style="margin-top:6px">${esc(su.msg)}</div>` : `<button class="pri sm" id="trSetup">Set up transcription (one time)</button>${su.state === 'error' ? `<div class="small" style="color:#a33;margin-top:8px">Did not work: ${esc(su.error)}</div>` : ''}`}</div>`;
+    if ($('#trSetup')) $('#trSetup').onclick = async () => { await api('/api/transcribe/setup', {}); mountTranscribeCard(); };
+    if (su.state === 'running') setTimeout(() => { if (tab === 'find') mountTranscribeCard(); }, 1500);
+    return;
+  }
+  const q = st.queue || {};
+  box.innerHTML = `<div class="card"><h3 style="margin-bottom:4px">Words: search and cut by what was said</h3>
+    <div class="row" style="margin:6px 0;gap:8px"><label class="small muted">Language <select id="trLang"><option value="en" ${st.lang === 'en' ? 'selected' : ''}>English</option><option value="es" ${st.lang === 'es' ? 'selected' : ''}>Spanish</option><option value="auto" ${st.lang === 'auto' ? 'selected' : ''}>Detect it</option></select></label>
+      <button class="sm" id="trSel" ${sel.size ? '' : 'disabled'}>Write out the ${sel.size || ''} selected clip${sel.size === 1 ? '' : 's'}</button><button class="sm" id="trAll" ${noTr.length ? '' : 'disabled'}>Write out all ${noTr.length} clips that have no text yet</button></div>
+    ${q.running ? `<div class="small muted">Working: ${esc(q.current)} (${q.done} of ${q.total} done). You can keep using Drop Room.</div>` : ''}
+    ${(q.errors || []).length ? `<div class="small" style="color:#a33">${esc(q.errors.slice(-2).join(' | '))}</div>` : ''}
+    ${have ? `<label class="f">Search what was said</label><input id="wQ" placeholder="for example: sale, welcome back, lawn" style="width:100%"><div id="wRes" class="small" style="margin-top:8px"></div>` : '<div class="small muted">Nothing written out yet. Select some clips below and press the button above.</div>'}</div>`;
+  const go2 = async ids => { try { const r = await api('/api/transcribe/run', { ids, lang: $('#trLang').value }); toast(r.queued + ' clip(s) started. It takes a bit, you can keep working.', 5000); mountTranscribeCard(); pollTr(); } catch (e) { toast(e.message, 5000); } };
+  $('#trSel').onclick = () => go2([...sel]);
+  $('#trAll').onclick = () => go2(noTr.map(c => c.id));
+  if (q.running) pollTr();
+  if ($('#wQ')) $('#wQ').oninput = () => drawWordResults($('#wQ').value);
+}
+let trPoll = null;
+function pollTr() {
+  if (trPoll) return;
+  trPoll = setInterval(async () => {
+    try {
+      const st = await api('/api/transcribe/status');
+      if (!st.queue.running) { clearInterval(trPoll); trPoll = null; await load(); if (tab === 'find') render(); }
+      else if (tab === 'find' && $('#trCard') && !document.activeElement.matches('#wQ')) { TRS = st; }
+    } catch (e) { clearInterval(trPoll); trPoll = null; }
+  }, 2500);
+}
+function wordMatches(q) {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean); if (!words.length) return [];
+  const out = [];
+  for (const c of S.clips) { const t = TR()[c.id]; if (!t || c.missing) continue; for (const s of t.segs) { const lo = s.t.toLowerCase(); if (words.every(w => lo.includes(w))) out.push({ c, s }); } }
+  return out.sort((a, b) => a.c.date.localeCompare(b.c.date) || a.s.s - b.s.s).slice(0, 80);
+}
+function lineRows(rows) {
+  return rows.map((r, i) => `<label class="row" style="gap:8px;align-items:flex-start;margin:6px 0;cursor:pointer"><input type="checkbox" data-wl="${i}" style="margin-top:3px"><span style="flex:1"><b class="muted small">${esc(r.c.name)} · ${fmt(r.s.s)}</b><br>${esc(r.s.t)}</span></label>`).join('');
+}
+function drawWordResults(q) {
+  const box = $('#wRes'); if (!box) return;
+  const rows = wordMatches(q);
+  box.innerHTML = !q.trim() ? '' : rows.length ? `${lineRows(rows)}<div class="row" style="margin-top:8px"><button class="sm pri" id="wGo">Make a video from the checked lines</button></div>` : '<div class="muted">Nothing said with those words.</div>';
+  if ($('#wGo')) $('#wGo').onclick = () => sendLinesToEdit($$('[data-wl]').filter(x => x.checked).map(x => rows[Number(x.dataset.wl)]));
+}
+async function sendLinesToEdit(rows) {
+  rows = rows.filter(Boolean);
+  if (!rows.length) { toast('Check at least one line first.'); return; }
+  const items = rows.sort((a, b) => a.c.date.localeCompare(b.c.date) || a.s.s - b.s.s).map(r => ({ clipId: r.c.id, in: Math.max(0, Math.round((r.s.s - 0.15) * 10) / 10), out: Math.min(r.c.dur, Math.round((r.s.e + 0.25) * 10) / 10), speed: 1 }));
+  const pr = await api('/api/project', { name: 'Cut by words', aspect: '16:9', items });
+  curProject = pr.id; localStorage.setItem('dr.project.' + SPACE, pr.id); closeModal(); await load(); go('edit');
+  toast('Your cut is in the Edit room. Press Re-render rough cut to watch it.', 6000);
+}
+function transcriptModal(id) {
+  const c = clipById(id), t = TR()[id]; if (!c || !t) return;
+  const rows = t.segs.map(s => ({ c, s }));
+  modal(`<h2>What was said</h2><div class="muted small">${esc(c.name)}</div>
+    <div style="max-height:46vh;overflow:auto;margin-top:8px">${lineRows(rows)}</div>
+    <div class="row" style="margin-top:12px;gap:8px"><button class="pri sm" id="tGo">Make a video from the checked lines</button><button class="sm" id="tCp">Copy all the text</button><button class="sm danger" id="tDel">Delete this text</button><button class="sm" id="tX">Close</button></div>`, () => {
+    $('#tX').onclick = closeModal;
+    $('#tGo').onclick = () => sendLinesToEdit($$('[data-wl]').filter(x => x.checked).map(x => rows[Number(x.dataset.wl)]));
+    $('#tCp').onclick = async () => { const txt = t.segs.map(s => `[${fmt(s.s)}] ${s.t}`).join('\n'); try { await navigator.clipboard.writeText(txt); toast('Copied'); } catch (e) { prompt('Copy this:', txt); } };
+    $('#tDel').onclick = async () => { await api('/api/transcript/clear', { id }); closeModal(); await load(); render(); };
+  });
+}
+function srtFromProject(p) {
+  let t = 0, n = 1; const out = [];
+  const stamp = x => { const ms = Math.max(0, Math.round(x * 1000)); const h = String(Math.floor(ms / 3600000)).padStart(2, '0'), m = String(Math.floor(ms / 60000) % 60).padStart(2, '0'), s = String(Math.floor(ms / 1000) % 60).padStart(2, '0'), r = String(ms % 1000).padStart(3, '0'); return `${h}:${m}:${s},${r}`; };
+  for (const it of p.items || []) {
+    const c = clipById(it.clipId); if (!c) continue;
+    const inn = it.in || 0, outT = it.out && it.out <= c.dur ? it.out : c.dur, sp = it.speed || 1, tr = TR()[c.id];
+    if (tr && !it.mute) for (const s of tr.segs) { const ov = Math.min(s.e, outT) - Math.max(s.s, inn); if (ov <= 0 || (ov < 0.6 && ov < (s.e - s.s) * 0.5)) continue; const a = t + (Math.max(s.s, inn) - inn) / sp, b = t + (Math.min(s.e, outT) - inn) / sp; out.push(`${n++}\n${stamp(a)} --> ${stamp(b)}\n${s.t}\n`); }
+    t += Math.max(0.1, outT - inn) / sp - ((p.transition && p.transition.type && p.transition.type !== 'none') ? Math.min(p.transition.dur || 0.5, 2) : 0);
+  }
+  return out.join('\n');
+}
+
+async function removeClips(ids) {
+  const n = ids.length;
+  if (!confirm('Remove ' + (n === 1 ? 'this clip' : n + ' clips') + ' from Drop Room? Videos you added by upload are deleted from Drop Room\'s copy. Your original files elsewhere on the computer are never touched.')) return;
+  try { const r = await api('/api/clip/remove', { ids }); ids.forEach(i => sel.delete(i)); await load(); toast(r.removed + ' removed'); render(); } catch (e) { toast(e.message, 5000); }
+}
 function drawSelbar() {
   const bar = $('#selbar'); if (!bar) return;
   const chosen = [...sel].map(clipById).filter(Boolean);
@@ -398,8 +511,10 @@ function drawSelbar() {
     <select id="paspect"><option value="16:9">Wide 16:9</option><option value="9:16">Vertical 9:16</option></select>
     <input id="pname" placeholder="Project name" style="width:190px">
     <button class="pri" id="mkProj">Send to Edit room</button>
-    <button id="mkSheet" class="soft">Contact sheet for Claude</button></div>
+    <button id="mkSheet" class="soft">Contact sheet for Claude</button>
+    <button id="rmSel" class="sm danger">Remove selected</button></div>
     <div id="sheetOut"></div>`;
+  $('#rmSel').onclick = () => removeClips(chosen.map(c => c.id));
   $('#mkProj').onclick = async () => {
     const preset = $('#preset').value, aspect = $('#paspect').value;
     const sec = Number(S.settings.secPerClip) || 4;
@@ -410,7 +525,7 @@ function drawSelbar() {
       return { clipId: c.id, in: Math.round(start * 10) / 10, out: Math.round(Math.min(c.dur, start + sec) * 10) / 10, speed: 1 };
     });
     const pr = await api('/api/project', { name: $('#pname').value || 'New video ' + today(), aspect, items });
-    curProject = pr.id; localStorage.setItem('dr.project', pr.id); sel.clear(); selItem = -1;
+    curProject = pr.id; localStorage.setItem('dr.project.' + SPACE, pr.id); sel.clear(); selItem = -1;
     await load(); go('edit');
   };
   $('#mkSheet').onclick = async () => {
@@ -503,7 +618,7 @@ async function vEdit(m) {
       ${sc ? `<div class="row" style="margin-top:12px;gap:14px;align-items:flex-start"><div><div class="small muted">First frame (${fmtd(si.in || 0)})</div><img style="width:230px;border-radius:10px" src="${B()}/api/frame?id=${sc.id}&t=${si.in || 0}&w=460"></div><div><div class="small muted">Last frame (${fmtd(si.out || sc.dur)})</div><img style="width:230px;border-radius:10px" src="${B()}/api/frame?id=${sc.id}&t=${Math.max(0, (si.out || sc.dur) - 0.2)}&w=460"></div></div>` : ''}
     </div>
 
-    <div class="card"><h3>Notes for edits</h3><div class="small muted" style="margin:4px 0 10px">Write what you want changed, with the time in the video. Then press "Copy notes for Claude" and paste them in your chat. Claude applies them and you press re-render.</div>
+    <div class="card"><h3>Tell Claude what to change</h3><div class="small muted" style="margin:4px 0 10px">Type or speak what you want changed, with the time in the video (press the Speak button, bottom left, while the box is selected). Then press <b>Copy notes for Claude</b> and paste them into your chat with Claude. Claude opens this page in Chrome and makes the changes, then you press re-render.</div>
       <div class="row"><input id="nAt" placeholder="0:42" style="width:70px"><input id="nTx" placeholder="Cut the pause here" style="flex:1;min-width:180px"><button id="nAdd" class="sm pri">Add note</button></div>
       <div id="notes">${(p.notes || []).map(n => `<div class="note"><input type="checkbox" data-n="${n.id}" ${n.done ? 'checked' : ''}><span class="pill">${fmt(n.at)}</span><span style="flex:1;${n.done ? 'text-decoration:line-through;color:#999' : ''}">${esc(n.text)}</span><button class="sm danger" data-nd="${n.id}">✕</button></div>`).join('') || '<div class="muted small">No notes yet.</div>'}</div>
       <div class="row" style="margin-top:10px"><button class="sm" id="copyNotes">Copy notes for Claude</button></div></div>
@@ -514,14 +629,23 @@ async function vEdit(m) {
     <div class="card"><h3>This video</h3>
       <label class="f">Name</label><input id="pName" value="${esc(p.name)}" style="width:100%">
       <label class="f">Title on screen (first seconds)</label><input id="pTitle" value="${esc(p.title)}" style="width:100%" placeholder="a week in my life">
+      ${brandsList().length > 1 ? `<label class="f">Brand (sets the title color)</label><select id="pBrand" style="width:100%"><option value="">First brand</option>${brandsList().map(x => `<option value="${x.id}" ${p.brandId === x.id ? 'selected' : ''}>${esc(x.name || 'Unnamed brand')}</option>`).join('')}</select>` : ''}
       <div class="row" style="margin-top:8px"><label class="small muted">Shown for <input type="number" id="pTs" value="${p.titleSecs || 3}" min="1" max="10"> sec</label></div>
       <div class="row" style="margin-top:8px"><select id="pAsp"><option value="16:9" ${p.aspect === '16:9' ? 'selected' : ''}>Wide 16:9</option><option value="9:16" ${p.aspect === '9:16' ? 'selected' : ''}>Vertical 9:16</option></select>
         <select id="pFit"><option value="fit" ${p.fit === 'fit' ? 'selected' : ''}>Fit whole frame</option><option value="fill" ${p.fit === 'fill' ? 'selected' : ''}>Fill and crop</option></select></div>
       <label class="f">Music (from your music folder)</label><select id="pMusic" style="width:100%">${musicOpts}</select>
       <div class="row small muted" style="margin-top:6px">Volume <input type="range" id="pMv" min="0" max="100" value="${Math.round((p.music ? p.music.volume : 0.25) * 100)}"></div>
       ${S.music.length ? '' : '<div class="small muted">Set a music folder in Settings. Use copyright-safe music only (YouTube Audio Library).</div>'}
+      <label class="f">Transition between clips</label>
+      <div class="row"><select id="pTr"><option value="none">None (straight cut)</option>${[['fade', 'Fade'], ['dissolve', 'Dissolve'], ['fadeblack', 'Dip to black'], ['fadewhite', 'Dip to white'], ['wipeleft', 'Wipe left'], ['wiperight', 'Wipe right'], ['slideleft', 'Slide left'], ['slideright', 'Slide right'], ['smoothleft', 'Smooth left'], ['circleopen', 'Circle open'], ['circleclose', 'Circle close'], ['zoomin', 'Zoom in'], ['pixelize', 'Pixelate'], ['radial', 'Radial']].map(([v, l]) => `<option value="${v}" ${(p.transition || {}).type === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        <label class="small muted">for <input type="number" id="pTrD" min="0.2" max="2" step="0.1" value="${(p.transition || {}).dur || 0.5}" style="width:64px"> sec</label></div>
+      <div class="small muted">Applies between every clip. Very short clips get a shorter transition automatically.</div>
+      <label class="f">Extra sounds (sound effects, a swoosh, a laugh)</label>
+      ${(p.sfx || []).map((s, i) => `<div class="row small" style="margin:4px 0;gap:8px"><span class="pill">at ${fmt(s.at)}</span><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.file.split(/[\\/]/).pop())}</span><button class="sm danger" data-sx="${i}">✕</button></div>`).join('') || '<div class="small muted">None yet.</div>'}
+      <div class="row" style="margin-top:6px;gap:6px"><select id="sxFile" style="flex:1;min-width:0"><option value="">Pick from your music folder</option>${S.music.map(x => `<option value="${esc(x.file)}">${esc(x.name)}</option>`).join('')}</select><input type="number" id="sxAt" min="0" step="0.5" value="0" style="width:64px" title="at second"><button class="sm" id="sxAdd">Add at second</button></div>
+      <input id="sxPath" placeholder="or paste a full file path to a sound" style="width:100%;margin-top:6px">
       <label class="f">Voiceover audio file (full path, optional)</label><input id="pVo" value="${esc(p.vo ? p.vo.file : '')}" style="width:100%" placeholder="C:\\Users\\you\\Music\\vo.m4a">
-      <label class="f">Captions (paste an .srt)</label><textarea id="pSrt" rows="4" placeholder="1&#10;00:00:00,000 --> 00:00:02,000&#10;hey">${esc(p.srt)}</textarea>
+      <div class="row" style="margin-top:10px;justify-content:space-between"><label class="f" style="margin:0">Captions (paste an .srt)</label><button class="sm" id="autoCap">Make captions from what was said</button></div><textarea id="pSrt" rows="4" placeholder="1&#10;00:00:00,000 --> 00:00:02,000&#10;hey">${esc(p.srt)}</textarea>
       <div class="small muted">Ask Claude to make the .srt from your transcript, then paste it here.</div>
     </div>
     <div class="card"><h3>Post text</h3>
@@ -532,15 +656,21 @@ async function vEdit(m) {
 
   // wiring
   $('#psel').onchange = e => { curProject = e.target.value; localStorage.setItem('dr.project.' + SPACE, curProject); selItem = -1; render(); };
-  $('#newP').onclick = async () => { const n = prompt('Name this project'); if (!n) return; const pr = await api('/api/project', { name: n }); curProject = pr.id; localStorage.setItem('dr.project', pr.id); await load(); render(); };
+  $('#newP').onclick = async () => { const n = prompt('Name this project'); if (!n) return; const pr = await api('/api/project', { name: n }); curProject = pr.id; localStorage.setItem('dr.project.' + SPACE, pr.id); await load(); render(); };
   const save = async patch => { await saveProject(p, patch); };
   const txt = (id, key) => { const el = $(id); el.onchange = async () => { await save({ [key]: el.value }); if (key === 'name') await load(); }; };
+  $('#autoCap').onclick = async () => { const s = srtFromProject(p); if (!s) { toast('No text for these clips yet. Write out the clips on Find footage first (the Words card).', 6000); return; } $('#pSrt').value = s; await save({ srt: s }); toast('Captions made. Re-render to see them.'); };
   txt('#pName', 'name'); txt('#pTitle', 'title'); txt('#pCap', 'caption'); txt('#pProd', 'products'); txt('#pSrt', 'srt');
   $('#pTs').onchange = e => save({ titleSecs: Number(e.target.value) });
+  if ($('#pBrand')) $('#pBrand').onchange = e => save({ brandId: e.target.value });
   $('#pAsp').onchange = async e => { await save({ aspect: e.target.value, fit: e.target.value === '9:16' ? 'fill' : 'fit' }); render(); };
   $('#pFit').onchange = e => save({ fit: e.target.value });
   const saveMusic = () => save({ music: { file: $('#pMusic').value, volume: $('#pMv').value / 100 } });
   $('#pMusic').onchange = async () => { await saveMusic(); render(); }; $('#pMv').onchange = saveMusic;
+  const saveTr = () => save({ transition: { type: $('#pTr').value, dur: Number($('#pTrD').value) || 0.5 } });
+  $('#pTr').onchange = saveTr; $('#pTrD').onchange = saveTr;
+  $('#sxAdd').onclick = async () => { const f = ($('#sxPath').value.trim() || $('#sxFile').value); if (!f) { toast('Pick a sound or paste a file path first.'); return; } await save({ sfx: [...(p.sfx || []), { file: f, at: Number($('#sxAt').value) || 0, volume: 1 }] }); render(); };
+  $$('[data-sx]').forEach(b => b.onclick = async () => { await save({ sfx: (p.sfx || []).filter((_, i) => i !== Number(b.dataset.sx)) }); render(); });
   $('#pVo').onchange = () => save({ vo: { file: $('#pVo').value.trim(), volume: 1 } }).then(render);
   $$('#itemsList .itm').forEach(row => {
     const i = Number(row.dataset.i);
@@ -570,6 +700,7 @@ async function vEdit(m) {
     const lines = [`Edit notes for "${p.name}" (${p.aspect}, ${fmt(total)})`, 'Pieces:'];
     items.forEach((it, i) => { const c = clipById(it.clipId); lines.push(`${i + 1}. ${c ? c.name : '?'} in ${fmtd(it.in || 0)} out ${fmtd(it.out || (c && c.dur) || 0)} speed ${it.speed}x${it.mute ? ' muted' : ''}`); });
     lines.push('Notes:'); (p.notes || []).filter(n => !n.done).forEach(n => lines.push(`- at ${fmt(n.at)}: ${n.text}`));
+    lines.push('', `Please make these changes for me in Drop Room (the Edit room, project id ${p.id}). Open it in my Chrome at http://localhost:4173/#edit and use the Edit room controls. Do not render the final or post anything without asking me first.`);
     try { await navigator.clipboard.writeText(lines.join('\n')); toast('Copied. Paste it to Claude.'); } catch (e) { modal(`<h2>Copy this</h2><textarea rows="12">${esc(lines.join('\n'))}</textarea><div class="row" style="margin-top:10px"><button id="x">Close</button></div>`, () => { $('#x').onclick = closeModal; }); }
   };
   $('#toCal').onclick = () => openCalForm({ title: p.title || p.name, caption: p.caption, projectId: p.id, date: today() });
@@ -602,7 +733,7 @@ async function vCalendar(m) {
     <div class="row"><button id="prevM">‹</button><b style="min-width:150px;text-align:center">${first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</b><button id="nextM">›</button><button class="pri" id="addC">+ Plan a post</button></div></div>
     <div class="cal">${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(d => `<div class="hd">${d}</div>`).join('')}
     ${cells.map(d => { const k = iso(d); const its = S.calendar.filter(c => c.date === k).sort((a, b) => a.time.localeCompare(b.time)); return `<div class="d ${d.getMonth() !== mo ? 'off' : ''} ${k === today() ? 'today' : ''}" data-d="${k}"><div class="dn">${d.getDate()}</div>${its.map(c => `<span class="chip ${c.status}" data-c="${c.id}">${esc(c.time)} ${esc(c.platform)}: ${esc(c.title || 'post')}</span>`).join('')}</div>`; }).join('')}</div>
-    <div class="card" style="margin-top:16px"><h3>Auto-posting</h3><div class="small muted" style="margin-top:6px">Not connected yet. For now this is your plan. When you are ready, Claude can connect YouTube first (free), then Instagram and TikTok through their official tools.</div></div>`;
+    <div class="card" style="margin-top:16px"><h3>Posting</h3><div class="small muted" style="margin-top:6px">Drop Room does not post by itself. Claude posts for you through Chrome when you say <b>post it</b>. It shows you the video, title and caption first and only posts after you say yes. See <a href="#help">How it works</a>.</div></div>`;
   $('#prevM').onclick = () => { calMonth = new Date(y, mo - 1, 1); render(); };
   $('#nextM').onclick = () => { calMonth = new Date(y, mo + 1, 1); render(); };
   $('#addC').onclick = () => openCalForm({ date: today() });
@@ -642,9 +773,13 @@ async function vShorts(m) {
       $('#sS').onchange = () => { $('#sf').src = `${B()}/api/frame?id=${c.id}&t=${$('#sS').value}&w=340`; };
       $('#sX').onclick = closeModal;
       $('#sGo').onclick = async () => {
-        const st = Number($('#sS').value) || 0, len = Number($('#sL').value) || 30;
-        const pr = await api('/api/project', { name: 'Short ' + c.name.replace(/\.\w+$/, ''), kind: 'short', aspect: '9:16', title: $('#sT').value, items: [{ clipId: c.id, in: st, out: Math.min(c.dur, st + len), speed: 1 }] });
-        curProject = pr.id; localStorage.setItem('dr.project', pr.id); closeModal(); await load(); go('edit');
+        const btn = $('#sGo'); btn.disabled = true; btn.textContent = 'Making it...';
+        try {
+          const st = Number($('#sS').value) || 0, len = Number($('#sL').value) || 30;
+          const pr = await api('/api/project', { name: 'Short ' + c.name.replace(/\.\w+$/, ''), kind: 'short', aspect: '9:16', title: $('#sT').value, items: [{ clipId: c.id, in: st, out: Math.min(c.dur, st + len), speed: 1 }] });
+          curProject = pr.id; localStorage.setItem('dr.project.' + SPACE, pr.id); closeModal(); await load(); go('edit');
+          toast('Your short is ready to edit. Press Re-render rough cut to watch it.', 6000);
+        } catch (err) { btn.disabled = false; btn.textContent = 'Make it'; toast('Could not make the short: ' + err.message, 7000); }
       };
     }); });
 }
@@ -767,44 +902,85 @@ function foldersModal() {
 
 // ---------- IDEAS (weekly trend ideas) ----------
 function mondayOf(d = new Date()) { const x = new Date(d); const k = (x.getDay() + 6) % 7; x.setDate(x.getDate() - k); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); }
+let ideaBrand = '';
 async function vIdeas(m) {
   const ideas = S.ideas || [];
-  const weeks = [...new Set(ideas.map(i => i.week))].sort().reverse();
-  m.innerHTML = `<div class="head"><div><h1>Ideas</h1><div class="sub">What is trending and what you could film this week. Check ideas off as you shoot them.</div></div></div>
-  <div class="card"><h2>Add this week's ideas</h2><div class="small muted" style="margin:4px 0 8px">Paste the list Claude gives you. One idea per line. You can add a reason after a | sign, like: Day in my life at the office | short vlogs are doing well</div>
+  const bl = brandsList();
+  const W = S.settings.weekly || { on: false, count: 5, day: 'Monday' };
+  const shown = ideas.filter(i => !ideaBrand || (i.brand || '') === ideaBrand);
+  const weeks = [...new Set(shown.map(i => i.week))].sort().reverse();
+  const names = [...new Set(ideas.map(i => i.brand || '').filter(Boolean))];
+  m.innerHTML = `<div class="head"><div><h1>Ideas</h1><div class="sub">Video ideas for what to film this week. Check them off as you shoot them.</div></div></div>
+  <div class="card" style="background:var(--pink)"><h2 style="margin-bottom:2px">Get weekly ideas from Claude</h2>
+    <div class="small muted" style="margin-bottom:12px">Claude searches what is trending, then sends ideas for your brands to this page every week. It only suggests ideas. It never posts anything.</div>
+    <div class="step"><b>1. Switch it on</b></div>
+    <label class="row" style="gap:10px;cursor:pointer;margin:6px 0 14px"><input type="checkbox" id="wOn" ${W.on ? 'checked' : ''}> <span>Yes, send me weekly ideas</span></label>
+    <div class="step"><b>2. Choose what you want</b></div>
+    <div class="row" style="margin:8px 0;gap:14px;align-items:flex-end"><label class="small muted">Ideas per brand each week<br><input type="number" id="wCount" min="1" max="20" value="${W.count || 5}" style="width:80px"></label>
+      <label class="small muted">Which day<br><select id="wDay">${['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map(d => `<option ${d === W.day ? 'selected' : ''}>${d}</option>`).join('')}</select></label></div>
+    <div class="small muted" style="margin-top:6px">Which brands?</div>
+    ${bl.length ? `<div style="margin:6px 0 14px">${bl.map(x => `<label class="row" style="gap:8px;cursor:pointer;margin:4px 0"><input type="checkbox" data-wb="${x.id}" ${x.weeklyIdeas ? 'checked' : ''}> ${esc(x.name || 'Unnamed brand')}</label>`).join('')}</div>` : `<div class="hint" style="margin:6px 0 14px">You have not added a brand yet. Go to <a href="#brand">Brand vibe</a>, add your brand, then come back here.</div>`}
+    <div class="step"><b>3. Tell Claude</b></div>
+    <div class="small muted" style="margin:6px 0 8px">Press the button, open a chat with Claude, paste, and say yes when Claude asks. Claude sets up the weekly routine in your own Claude account. It runs while your computer is on with Chrome open.</div>
+    <div class="row"><button class="pri" id="wCopy">Copy the setup message for Claude</button></div>
+    <div class="small muted" style="margin-top:10px">${S.lastIdeasAt ? 'Last ideas arrived ' + esc(S.lastIdeasAt.slice(0, 10)) + '.' : 'No ideas have arrived from Claude yet.'}</div>
+  </div>
+  <details class="card"><summary style="cursor:pointer;font-weight:600">Or ask Claude for ideas right now and paste them here</summary>
+    <div class="small muted" style="margin:8px 0">Press the first button, paste it into Claude, then paste Claude's list below. One idea per line. A reason after a | sign is optional.</div>
+    ${bl.length > 1 ? `<label class="f">These ideas are for</label><select id="iBrand">${bl.map(x => `<option>${esc(x.name || 'Unnamed brand')}</option>`).join('')}</select>` : ''}
     <textarea id="iT" rows="5" placeholder="Idea | why it works"></textarea>
-    <div class="row" style="margin-top:8px"><button class="pri sm" id="iAdd">Add to Ideas</button><button class="sm" id="iCopy">Copy the weekly question for Claude</button></div></div>
-  ${weeks.map(w => `<div class="card"><h3>Week of ${w}</h3>${ideas.filter(i => i.week === w).map(i => `<div class="idea ${i.done ? 'done' : ''}"><input type="checkbox" data-d="${i.id}" ${i.done ? 'checked' : ''} style="margin-top:3px"><div style="flex:1"><b>${esc(i.title)}</b>${i.why ? `<div class="small muted">${esc(i.why)}</div>` : ''}</div><button class="sm" data-s="${i.id}">Start a video</button><button class="sm" data-x="${i.id}">✕</button></div>`).join('')}</div>`).join('') || '<div class="card"><div class="muted">No ideas yet. Ask Claude for the weekly trends and paste them above.</div></div>'}`;
+    <div class="row" style="margin-top:8px"><button class="pri sm" id="iAdd">Add to Ideas</button><button class="sm" id="iCopy">Copy a question for Claude</button></div></details>
+  ${names.length > 1 ? `<div class="row" style="margin:6px 0"><button class="sm ${ideaBrand ? '' : 'pri'}" data-ib="">All brands</button>${names.map(n => `<button class="sm ${ideaBrand === n ? 'pri' : ''}" data-ib="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : ''}
+  ${weeks.map(w => `<div class="card"><h3>Week of ${w}</h3>${shown.filter(i => i.week === w).map(i => `<div class="idea ${i.done ? 'done' : ''}"><input type="checkbox" data-d="${i.id}" ${i.done ? 'checked' : ''} style="margin-top:3px"><div style="flex:1"><b>${esc(i.title)}</b>${i.brand ? ` <span class="pill">${esc(i.brand)}</span>` : ''}${i.why ? `<div class="small muted">${esc(i.why)}</div>` : ''}</div><button class="sm" data-s="${i.id}">Start a video</button><button class="sm" data-x="${i.id}">✕</button></div>`).join('')}</div>`).join('') || '<div class="card"><div class="muted">No ideas yet. Turn on weekly ideas above, or ask Claude for some right now.</div></div>'}`;
   const saveIdeas = async () => { await api('/api/ideas', { ideas: S.ideas }); };
+  const saveWeekly = async () => {
+    const list = brandsList().map(x => Object.assign({}, x, { weeklyIdeas: !!$(`[data-wb="${x.id}"]`) && $(`[data-wb="${x.id}"]`).checked }));
+    await api('/api/settings', { weekly: { on: $('#wOn').checked, count: Number($('#wCount').value) || 5, day: $('#wDay').value }, brands: list }); await load();
+  };
+  ['#wOn', '#wCount', '#wDay'].forEach(s => { $(s).onchange = async () => { await saveWeekly(); toast('Saved'); }; });
+  $$('[data-wb]').forEach(c => c.onchange = async () => { await saveWeekly(); toast('Saved'); });
+  $('#wCopy').onclick = async () => {
+    await saveWeekly();
+    const chosen = brandsList().filter(x => x.weeklyIdeas);
+    if (!chosen.length) { toast('Pick at least one brand first (step 2).', 4500); return; }
+    if (!$('#wOn').checked) { toast('Tick "Yes, send me weekly ideas" first (step 1).', 4500); return; }
+    const w = S.settings.weekly, dir = S.dataDir + (S.dataDir.includes('\\') ? '\\inbox' : '/inbox');
+    const txt = `Please set up a weekly scheduled task for me. Every ${w.day} around 8:00 AM my time, search the web for what is trending this week on TikTok, Instagram and YouTube for each brand below, and come up with ${w.count} simple video ideas for EACH brand, matched to that brand's vibe and editing style.\n\n${chosen.map(x => brandBrief(x)).join('\n\n')}\n\nWrite the result as a JSON file in this folder: ${dir}\nName it ideas-YYYY-MM-DD.json using that day's date. Use exactly this shape, with the brand name copied exactly on every idea: {"week":"YYYY-MM-DD","ideas":[{"brand":"brand name","title":"short idea","why":"short reason"}]}\nDrop Room reads the file and shows the ideas on my Ideas page by itself. Give the task access to that folder only. Do not post anything, do not change any other file, and never use em dashes. Copyright safe music only if you mention music.`;
+    try { await navigator.clipboard.writeText(txt); toast('Copied. Paste it into a Claude chat.'); } catch (e) { prompt('Copy this:', txt); }
+  };
   $('#iAdd').onclick = async () => {
     const lines = $('#iT').value.split(/\r?\n/).map(x => x.replace(/^[\s\-*\d.)]+/, '').trim()).filter(Boolean);
     if (!lines.length) return;
-    const w = mondayOf();
-    S.ideas = [...lines.map(l => { const [t, ...r] = l.split('|'); return { id: 'i_' + Math.random().toString(36).slice(2, 9), week: w, title: t.trim(), why: r.join('|').trim(), done: false }; }), ...ideas];
+    const w = mondayOf(), br = $('#iBrand') ? $('#iBrand').value : (bl[0] ? bl[0].name : '');
+    S.ideas = [...lines.map(l => { const [t, ...r] = l.split('|'); return { id: 'i_' + Math.random().toString(36).slice(2, 9), week: w, title: t.trim(), why: r.join('|').trim(), done: false, brand: br || '' }; }), ...ideas];
     await saveIdeas(); render(); toast(lines.length + ' ideas added');
   };
   $('#iCopy').onclick = async () => {
-    const txt = 'Search what is trending this week on TikTok, Instagram, and YouTube for this brand, and give me 10 simple things I could film. One per line, with a short reason after a | sign. No em dashes.\n\n' + brandBrief();
+    const b = $('#iBrand') ? bl.find(x => x.name === $('#iBrand').value) : bl[0];
+    const txt = 'Search what is trending this week on TikTok, Instagram, and YouTube for this brand, and give me 10 simple things I could film. One per line, with a short reason after a | sign. No em dashes.\n\n' + brandBrief(b);
     try { await navigator.clipboard.writeText(txt); toast('Copied. Paste it into Claude.'); } catch (e) { prompt('Copy this:', txt); }
   };
+  $$('[data-ib]').forEach(b => b.onclick = () => { ideaBrand = b.dataset.ib; render(); });
   $$('[data-d]').forEach(c => c.onchange = async () => { const i = S.ideas.find(x => x.id === c.dataset.d); i.done = c.checked; await saveIdeas(); render(); });
   $$('[data-x]').forEach(b => b.onclick = async () => { S.ideas = S.ideas.filter(x => x.id !== b.dataset.x); await saveIdeas(); render(); });
-  $$('[data-s]').forEach(b => b.onclick = async () => { const i = S.ideas.find(x => x.id === b.dataset.s); const pr = await api('/api/project', { name: i.title.slice(0, 80) }); curProject = pr.id; localStorage.setItem('dr.project.' + SPACE, curProject); await load(); go('edit'); });
+  $$('[data-s]').forEach(b => b.onclick = async () => { const i = S.ideas.find(x => x.id === b.dataset.s); const br = brandsList().find(x => x.name === i.brand); const pr = await api('/api/project', { name: i.title.slice(0, 80) }); if (br) await api('/api/project/' + pr.id, { brandId: br.id }); curProject = pr.id; localStorage.setItem('dr.project.' + SPACE, curProject); await load(); go('edit'); });
 }
 
 
-// ---------- BRAND VIBE (what each space makes) ----------
+// ---------- BRANDS (each space can hold several) ----------
 const BRAND_FIELDS = [
   ['name', 'Brand or channel name', 1, 'The Bosses Next Door'],
   ['vibe', 'The vibe in a few words', 2, 'Casual, chill, funny, real talk between business owners'],
   ['audience', 'Who watches', 2, 'Small business owners and landscaping crews'],
   ['contentTypes', 'What kinds of videos this brand makes', 3, 'Podcast clips, quick tips, behind the scenes'],
+  ['editingStyle', 'Editing style', 3, 'Fast cuts, captions on every video, zoom on the punchline, 30 seconds or less'],
   ['avoid', 'What to avoid', 2, 'Overly salesy, loud effects, trending sounds with copyright'],
   ['colors', 'Colors', 1, 'Burgundy, light pink, cream'],
   ['titleStyle', 'Title and font style', 2, 'Modern whimsical luxury font, short, centered'],
   ['captionStyle', 'Captions and descriptions', 2, 'Long keyword titles with + signs and a 1 or 2 sentence casual description'],
   ['musicVibe', 'Music (copyright safe only)', 2, 'Soft lofi, no lyrics'],
   ['platforms', 'Where it posts', 1, 'YouTube, Instagram, TikTok'],
+  ['accounts', 'Account links or handles (so Claude can find your weekly stats)', 3, 'YouTube: youtube.com/@yourchannel\nInstagram: @yourhandle\nTikTok: @yourhandle'],
   ['hashtags', 'Favorite hashtags or keywords', 2, ''],
   ['trendFocus', 'What the weekly trend search should look for', 3, 'Trending formats for podcast clips, small business tips, day in the life of a landscaper'],
   ['examples', 'Creators or accounts with the same vibe', 2, '@lalatheislandgal, @mananamariee']
@@ -813,22 +989,56 @@ const STARTERS = {
   personal: { vibe: 'Casual, chill, soft and real. Cozy lofi energy.', contentTypes: 'Vlogs, day in my life, lofi and affirmation videos for The Dreamyy Hourr', colors: 'Green, burgundy, light pink or soft neutrals', titleStyle: 'Modern whimsical luxury font on every video', captionStyle: 'Long keyword titles with + signs and a 1 or 2 sentence casual description', musicVibe: 'Soft lofi or ambient, copyright safe only', platforms: 'YouTube, Instagram, TikTok', examples: '@lalatheislandgal, @mananamariee', trendFocus: 'Trending vlog formats, cozy and aesthetic daily life ideas, lofi and affirmation content' },
   pinch: { vibe: 'Editorial, quiet luxury, calm and elevated', contentTypes: 'Intimate event design, table settings, behind the scenes, before and after', colors: 'Soft neutrals', titleStyle: 'Elegant serif, small and quiet', captionStyle: 'Polished, short, warm', musicVibe: 'Soft instrumental, copyright safe only', platforms: 'Instagram, Pinterest, TikTok', trendFocus: 'Event styling trends, micro luxury party ideas, tablescape and setup reveal formats' }
 };
-function brandBrief() {
-  const b = (S.settings && S.settings.brand) || {};
+const brandsList = () => (S.settings && S.settings.brands) || [];
+const newBrandId = () => 'b_' + Math.random().toString(36).slice(2, 9);
+async function saveBrands(list) { await api('/api/settings', { brands: list }); await load(); }
+function brandBrief(b) {
+  if (!b) return brandsList().map(x => brandBrief(x)).join('\n\n') || 'Brand: ' + curSpace().name + ' (no brand info filled in yet)';
   const lines = BRAND_FIELDS.map(([k, l]) => b[k] ? `${l}: ${b[k]}` : '').filter(Boolean);
-  return lines.length ? 'Brand brief (' + curSpace().name + '):\n' + lines.join('\n') : 'Brand: ' + curSpace().name + ' (no vibe filled in yet)';
+  return 'Brand: ' + (b.name || 'Unnamed') + '\n' + lines.filter(l => !l.startsWith('Brand or channel name')).join('\n');
 }
+let bSel = '';
 async function vBrand(m) {
-  const b = (S.settings && S.settings.brand) || {};
+  let list = brandsList().map(x => Object.assign({}, x));
+  if (!list.length) { list = [{ id: newBrandId(), name: curSpace().name === 'Work' ? '' : curSpace().name }]; }
+  if (!list.find(x => x.id === bSel)) bSel = list[0].id;
+  const b = list.find(x => x.id === bSel);
   const starter = STARTERS[SPACE];
-  m.innerHTML = `<div class="head"><div><h1>Brand vibe</h1><div class="sub">What ${esc(curSpace().name)} is about. Claude uses this for the weekly trend search, titles, captions, and music picks. Each space has its own.</div></div>
-    <div class="row">${starter && !b.vibe ? '<button id="bStart">Fill in a starter</button>' : ''}<button id="bCopy">Copy brand brief for Claude</button><button class="pri" id="bSave">Save</button></div></div>
-  <div class="card">${BRAND_FIELDS.map(([k, l, rows, ph]) => `<label class="f">${l}</label>${rows === 1 ? `<input data-b="${k}" value="${esc(b[k] || '')}" placeholder="${esc(ph)}" style="width:100%">` : `<textarea data-b="${k}" rows="${rows}" placeholder="${esc(ph)}" style="width:100%">${esc(b[k] || '')}</textarea>`}`).join('')}
-    <label class="f">Title color on videos</label><div class="row"><input type="color" id="bCol" value="${esc(b.titleColor || '#ffffff')}"><span class="small muted">The title font is set in Settings under Look. Colors and font apply when you render.</span></div></div>`;
-  const collect = () => { const o = {}; $$('[data-b]').forEach(i => { o[i.dataset.b] = i.value; }); o.titleColor = $('#bCol').value; return o; };
-  $('#bSave').onclick = async () => { await api('/api/settings', { brand: collect() }); await load(); toast('Saved'); };
-  $('#bCopy').onclick = async () => { await api('/api/settings', { brand: collect() }); await load(); try { await navigator.clipboard.writeText(brandBrief()); toast('Copied. Paste it into Claude.'); } catch (e) { prompt('Copy this:', brandBrief()); } };
+  m.innerHTML = `<div class="head"><div><h1>Brand vibe</h1><div class="sub">Each brand has its own vibe, editing style, colors and accounts. Claude uses this for weekly ideas, weekly stats, titles, captions and music picks. You can add as many brands as you want in ${esc(curSpace().name)}.</div></div>
+    <div class="row"><button class="pri" id="bSave">Save</button></div></div>
+  <div class="card"><div class="row" style="gap:8px">${list.map(x => `<button class="${x.id === bSel ? 'pri' : ''}" data-bs="${x.id}">${esc(x.name || 'New brand')}</button>`).join('')}<button class="soft" id="bAdd">+ Add a brand</button></div></div>
+  <div class="card"><h2 style="margin-bottom:4px">${esc(b.name || 'New brand')}</h2>
+    <div class="row" style="margin-bottom:6px">${starter && !b.vibe ? '<button class="sm" id="bStart">Fill in a starter</button>' : ''}<button class="sm" id="bCopy">Copy this brand's info for Claude</button>${list.length > 1 ? '<button class="sm danger" id="bDel">Delete this brand</button>' : ''}</div>
+    ${BRAND_FIELDS.map(([k, l, rows, ph]) => `<label class="f">${l}</label>${rows === 1 ? `<input data-b="${k}" value="${esc(b[k] || '')}" placeholder="${esc(ph)}" style="width:100%">` : `<textarea data-b="${k}" rows="${rows}" placeholder="${esc(ph)}" style="width:100%">${esc(b[k] || '')}</textarea>`}`).join('')}
+    <label class="f">Title color on videos</label><div class="row"><input type="color" id="bCol" value="${esc(b.titleColor || '#ffffff')}"><span class="small muted">The title font is set in Settings under Look. Colors apply when you render.</span></div>
+    <div class="hint" style="margin-top:14px">Want weekly ideas or weekly stats for this brand? Turn them on from the <a href="#ideas">Ideas</a> and <a href="#stats">Stats</a> pages.</div></div>`;
+  const collect = () => { const o = Object.assign({}, b); $$('[data-b]').forEach(i => { o[i.dataset.b] = i.value; }); o.titleColor = $('#bCol').value; return list.map(x => x.id === b.id ? o : x); };
+  $('#bSave').onclick = async () => { list = collect(); await saveBrands(list); toast('Saved'); render(); };
+  $$('[data-bs]').forEach(x => x.onclick = async () => { await saveBrands(collect()); bSel = x.dataset.bs; render(); });
+  $('#bAdd').onclick = async () => { const nb = { id: newBrandId(), name: '' }; const l2 = collect(); l2.push(nb); await saveBrands(l2); bSel = nb.id; render(); };
+  if ($('#bDel')) $('#bDel').onclick = async () => { if (!confirm('Delete the brand "' + (b.name || 'New brand') + '"? Videos and ideas stay.')) return; await saveBrands(list.filter(x => x.id !== b.id)); bSel = ''; render(); };
+  $('#bCopy').onclick = async () => { const l2 = collect(); await saveBrands(l2); try { await navigator.clipboard.writeText(brandBrief(l2.find(x => x.id === b.id))); toast('Copied. Paste it into Claude.'); } catch (e) { prompt('Copy this:', brandBrief(l2.find(x => x.id === b.id))); } };
   if ($('#bStart')) $('#bStart').onclick = () => { for (const [k, v] of Object.entries(starter)) { const i = $(`[data-b="${k}"]`); if (i && !i.value) i.value = v; } };
+}
+
+
+// ---------- HOW IT WORKS ----------
+async function vHelp(m) {
+  const sec = (title, body, open) => `<details class="card" ${open ? 'open' : ''} style="margin-bottom:12px"><summary style="cursor:pointer;font-family:Fredoka;font-weight:600;font-size:17px">${title}</summary><div style="margin-top:10px;line-height:1.55">${body}</div></details>`;
+  m.innerHTML = `<div class="head"><div><h1>How it works</h1><div class="sub">Everything in one place. Tap a title to open it.</div></div></div>
+  ${sec('Start here (5 steps)', `<ol><li>Pick <b>Work</b> or <b>Personal</b> at the top of the left menu.</li><li>Open <b>Find footage</b> and add your videos.</li><li>Click the clips you want and press <b>Send to Edit room</b>.</li><li>In the <b>Edit room</b>, press <b>Re-render rough cut</b>, fix what you want, then press <b>Render final</b>.</li><li>Your finished video shows up on the <b>Videos</b> page. Sort it into a folder and plan the post on the <b>Calendar</b>.</li></ol>`, true)}
+  ${sec('Work, Personal and other spaces', `<p>A space is a separate room with its own footage, projects, videos, calendar and stats. Nothing from one shows in another. Use <b>Work</b> for company videos and <b>Personal</b> for yours. Add more (like Pinch or The Bosses Next Door) in <b>Settings</b>, under Add another space.</p><p>In Settings you can also put a <b>PIN</b> on a space. The PIN keeps other people from opening it in the app. It is a light lock. It does not scramble the files.</p>`)}
+  ${sec('Adding footage', `<ul><li><b>Videos on this computer:</b> on Find footage press <b>Add videos from this computer</b>, or drag videos onto the page. They are copied into that space.</li><li><b>Memory card or phone:</b> press <b>Add a folder</b> and pick the card (for example D:\\DCIM). It is not copied, so keep the card plugged in while you edit.</li><li>Press <b>Scan footage folders</b> any time you add more. Your original files are never changed.</li></ul>`)}
+  ${sec('Making a video (Edit room)', `<p>Change the order, in and out times, speed, title, captions and music. Press <b>Re-render rough cut</b> to watch a quick version. Press <b>Render final</b> when you like it. Nothing is cut permanently. You can always change it and render again.</p><p>Use copyright safe music only. Put it in one folder and pick that folder in Settings.</p>`)}
+  ${sec('Videos page and folders', `<p>Every final render lands here by itself. Make folders with the <b>Folders</b> button (for example Vlogs, Lawn tips, Podcast clips). Set each video to draft, ready or posted, add the platform, the link once it is posted, tags and notes. Search by title, tags or notes. <b>Add a finished video</b> brings in one you already made. It stays where it is.</p>`)}
+  ${sec('Brand vibe', `<p>Each space can hold several brands (for example The Bosses Next Door and Little John's Lawns in Work). Press <b>+ Add a brand</b> and fill in the vibe, who watches, editing style, colors, title and caption style, music, and your account links. Claude uses this for ideas, weekly stats, titles, captions and music picks. Use <b>Copy this brand's info for Claude</b> any time you want Claude to know a brand.</p>`)}
+  ${sec('Ideas and weekly trends', `<p>On the Ideas page, step 1 switch it on, step 2 choose how many ideas a week, which day and which brands, step 3 press <b>Copy the setup message for Claude</b>, paste it into a Claude chat and say yes. Claude then sends ideas to this page every week, tagged by brand. Check ideas off as you film them. Press <b>Start a video</b> to open a project for an idea. You can also ask for ideas right now and paste them in by hand. It only runs while your computer is on with Chrome open, and only suggests ideas, it never posts.</p>`)}
+  ${sec('Posting and reminders', `<p><b>Drop Room does not post by itself.</b> The Calendar is your plan. Claude posts for you through Chrome, using the accounts you are already signed in to. Here is how it works:</p><ol><li>Plan the post on the Calendar (date, time, platform, title, caption).</li><li>When it is time, tell Claude <b>post it</b>.</li><li>Claude shows you the video, title and caption first. It only posts after you say yes. You sign in to each site yourself. Claude never types your passwords.</li><li>Mark it posted on the Calendar.</li></ol><p>Reminders come from Slack or Google Calendar, 10 minutes before a post, when Claude's Monday routine is on. A post added mid-week gets its reminder when you tell Claude about it.</p><p>Nothing ever goes public without your OK.</p>`)}
+  ${sec('Stats', `<p>On the Stats page, switch on weekly stats, pick the brands, and press <b>Copy the setup message for Claude</b>. Paste it into a Claude chat and say yes. Every Monday Claude looks up followers, views and likes for each brand and fills the page in. Fill in the <b>Account links or handles</b> box for each brand on the Brand vibe page first so Claude knows where to look. Claude only reads numbers. You can still add numbers by hand. It runs while your computer is on with Chrome open.</p>`)}
+  ${sec('Updates', `<p>When a new version is ready, a pink box that says <b>Update ready</b> shows in the left menu. Press <b>Update now</b>. When it says it is done, close the black window and double click the Drop Room icon again. Your videos and plans are never touched by an update. You can also press <b>Check for updates</b> in Settings.</p>`)}
+  ${sec('Where your files are', `<p>Your videos, plans and settings are saved on your own computer in the <b>Drop Room\\data</b> folder inside your user folder. Each space has its own folder in there. Back that folder up if it matters to you. Nothing is sent to the internet, except update checks.</p>`)}
+  ${sec('If something goes wrong', `<ul><li><b>Nothing opens:</b> double click the Drop Room icon on your Desktop. Keep the black window open. If Chrome does not open, type <b>localhost:4173</b> in the address bar.</li><li><b>It says it is already running:</b> close every black window, then double click the icon once.</li><li><b>The Setup check in Settings shows a red X:</b> ffmpeg is missing. Run the install line from the GitHub page again.</li><li><b>Red words in the black window:</b> take a screenshot and send it to Dorsey.</li></ul>`)}
+  ${sec('What it can not do yet', `<ul><li>It does not post by itself from a button. Claude posts through Chrome when you ask.</li><li>It does not listen to audio, so captions are not made automatically yet.</li><li>It does not look inside your footage by itself. Use the Contact sheet button and ask Claude what is in each clip.</li><li>It only runs while your computer is on and the black window is open.</li></ul>`)}`;
 }
 
 // ---------- COVERS ----------
@@ -855,21 +1065,53 @@ async function vCovers(m) {
 
 // ---------- STATS ----------
 async function vStats(m) {
-  const plats = [...new Set(S.stats.map(s => s.platform))];
-  const spark = pl => {
-    const pts = S.stats.filter(s => s.platform === pl); if (pts.length < 2) return '';
+  const bl = brandsList();
+  const WS = S.settings.weeklyStats || { on: false };
+  const keyOf = s => (s.brand || '') + '|' + s.platform;
+  const groups = [...new Set(S.stats.map(keyOf))];
+  const spark = pts => {
+    if (pts.length < 2) return '';
     const v = pts.map(p => p.followers), mn = Math.min(...v), mx = Math.max(...v), W = 160, H = 36;
     const path = v.map((x, i) => `${i ? 'L' : 'M'}${(i / (v.length - 1) * W).toFixed(1)},${(H - (mx === mn ? H / 2 : (x - mn) / (mx - mn) * (H - 4)) - 2).toFixed(1)}`).join(' ');
     return `<svg width="${W}" height="${H}"><path d="${path}" fill="none" stroke="#8c2f4b" stroke-width="2"/></svg>`;
   };
-  m.innerHTML = `<div class="head"><div><h1>Stats</h1><div class="sub">Type your numbers in once a week, or paste a few lines. Claude can read your analytics screens and fill this in for you.</div></div></div>
-  ${plats.length ? `<div class="grid3">${plats.map(pl => { const rows = S.stats.filter(s => s.platform === pl); const l = rows[rows.length - 1], f = rows[rows.length - 2]; const diff = f ? l.followers - f.followers : 0;
-    return `<div class="card"><h3>${esc(pl)}</h3><div class="stat" style="margin:6px 0">${l.followers.toLocaleString()}</div><div class="small muted">followers ${f ? `<span class="pill ${diff >= 0 ? 'g' : 'w'}">${diff >= 0 ? '+' : ''}${diff}</span>` : ''}</div><div style="margin-top:8px">${spark(pl)}</div><div class="small muted">${l.views.toLocaleString()} views · ${l.likes.toLocaleString()} likes (${l.date})</div></div>`; }).join('')}</div>` : ''}
-  <div class="grid2"><div class="card"><h2>Add numbers</h2><div class="row"><input type="date" id="sD" value="${today()}"><select id="sP">${['YouTube', 'TikTok', 'Instagram', 'Facebook', 'Pinterest'].map(x => `<option>${x}</option>`).join('')}</select></div>
+  const noAcc = bl.filter(x => x.weeklyStats && !(x.accounts || '').trim());
+  m.innerHTML = `<div class="head"><div><h1>Stats</h1><div class="sub">Followers, views and likes for each brand and platform.</div></div></div>
+  <div class="card" style="background:var(--pink)"><h2 style="margin-bottom:2px">Get weekly stats from Claude</h2>
+    <div class="small muted" style="margin-bottom:12px">Every week Claude looks up your numbers (YouTube, Instagram, TikTok, Spotify and more) and fills in this page. It only reads numbers. It never posts or changes anything.</div>
+    <div class="step"><b>1. Switch it on</b></div>
+    <label class="row" style="gap:10px;cursor:pointer;margin:6px 0 14px"><input type="checkbox" id="wsOn" ${WS.on ? 'checked' : ''}> <span>Yes, look up my stats every Monday</span></label>
+    <div class="step"><b>2. Which brands?</b></div>
+    ${bl.length ? `<div style="margin:6px 0 4px">${bl.map(x => `<label class="row" style="gap:8px;cursor:pointer;margin:4px 0"><input type="checkbox" data-ws="${x.id}" ${x.weeklyStats ? 'checked' : ''}> ${esc(x.name || 'Unnamed brand')}</label>`).join('')}</div>
+    <div class="small muted" style="margin-bottom:14px">Claude finds your numbers using the <b>Account links or handles</b> box on the <a href="#brand">Brand vibe</a> page. ${noAcc.length ? '<b>Still missing for: ' + noAcc.map(x => esc(x.name || 'Unnamed brand')).join(', ') + '.</b>' : ''}</div>` : `<div class="hint" style="margin:6px 0 14px">You have not added a brand yet. Go to <a href="#brand">Brand vibe</a>, add your brand and its account links, then come back here.</div>`}
+    <div class="step"><b>3. Tell Claude</b></div>
+    <div class="small muted" style="margin:6px 0 8px">Press the button, open a chat with Claude, paste, and say yes when Claude asks. Claude can read public numbers, and your analytics pages through Chrome where you are already signed in. It runs while your computer is on with Chrome open.</div>
+    <div class="row"><button class="pri" id="wsCopy">Copy the setup message for Claude</button></div>
+    <div class="small muted" style="margin-top:10px">${S.lastStatsAt ? 'Last stats arrived ' + esc(S.lastStatsAt.slice(0, 10)) + '.' : 'No stats have arrived from Claude yet.'}</div>
+  </div>
+  ${groups.length ? `<div class="grid3">${groups.map(k => { const rows = S.stats.filter(s => keyOf(s) === k); const l = rows[rows.length - 1], f = rows[rows.length - 2]; const diff = f ? l.followers - f.followers : 0;
+    return `<div class="card"><h3>${l.brand ? esc(l.brand) + ' · ' : ''}${esc(l.platform)}</h3><div class="stat" style="margin:6px 0">${l.followers.toLocaleString()}</div><div class="small muted">followers ${f ? `<span class="pill ${diff >= 0 ? 'g' : 'w'}">${diff >= 0 ? '+' : ''}${diff}</span>` : ''}</div><div style="margin-top:8px">${spark(rows)}</div><div class="small muted">${l.views.toLocaleString()} views · ${l.likes.toLocaleString()} likes (${l.date})</div></div>`; }).join('')}</div>` : ''}
+  <details class="card"><summary style="cursor:pointer;font-weight:600">Add numbers by hand</summary>
+    <div class="row" style="margin-top:10px"><input type="date" id="sD" value="${today()}">${bl.length ? `<select id="sB"><option value="">No brand</option>${bl.map(x => `<option>${esc(x.name || 'Unnamed brand')}</option>`).join('')}</select>` : ''}<select id="sP">${['YouTube', 'TikTok', 'Instagram', 'Facebook', 'Pinterest', 'Spotify'].map(x => `<option>${x}</option>`).join('')}</select></div>
     <div class="row" style="margin-top:8px"><input type="number" id="sF" placeholder="followers" style="width:110px"><input type="number" id="sV" placeholder="views" style="width:110px"><input type="number" id="sL" placeholder="likes" style="width:110px"><button class="pri" id="sAdd">Add</button></div>
-    <label class="f">Or paste lines: date, platform, followers, views, likes</label><textarea id="sBulk" rows="3" placeholder="2026-12-09, YouTube, 18, 240, 12"></textarea><button class="sm" id="sBulkGo" style="margin-top:6px">Add pasted lines</button></div>
-   <div class="card"><h2>History</h2><table>${S.stats.slice().reverse().slice(0, 25).map(s => `<tr><td>${s.date}</td><td>${esc(s.platform)}</td><td>${s.followers}</td><td class="muted">${s.views} / ${s.likes}</td><td style="text-align:right"><button class="sm danger" data-del="${s.id}">✕</button></td></tr>`).join('') || '<tr><td class="muted">Nothing yet.</td></tr>'}</table></div></div>`;
-  $('#sAdd').onclick = async () => { await api('/api/stats', { date: $('#sD').value, platform: $('#sP').value, followers: $('#sF').value, views: $('#sV').value, likes: $('#sL').value }); await load(); render(); };
+    <label class="f">Or paste lines: date, platform, followers, views, likes</label><textarea id="sBulk" rows="3" placeholder="2026-12-09, YouTube, 18, 240, 12"></textarea><button class="sm" id="sBulkGo" style="margin-top:6px">Add pasted lines</button></details>
+  <div class="card"><h2>History</h2><table>${S.stats.slice().reverse().slice(0, 40).map(s => `<tr><td>${s.date}</td><td>${s.brand ? esc(s.brand) + ' · ' : ''}${esc(s.platform)}</td><td>${s.followers}</td><td class="muted">${s.views} / ${s.likes}</td><td style="text-align:right"><button class="sm danger" data-del="${s.id}">✕</button></td></tr>`).join('') || '<tr><td class="muted">Nothing yet.</td></tr>'}</table></div>`;
+  const saveWS = async () => {
+    const list = brandsList().map(x => Object.assign({}, x, { weeklyStats: !!$(`[data-ws="${x.id}"]`) && $(`[data-ws="${x.id}"]`).checked }));
+    await api('/api/settings', { weeklyStats: { on: $('#wsOn').checked }, brands: list }); await load();
+  };
+  $('#wsOn').onchange = async () => { await saveWS(); toast('Saved'); };
+  $$('[data-ws]').forEach(c => c.onchange = async () => { await saveWS(); render(); });
+  $('#wsCopy').onclick = async () => {
+    await saveWS();
+    const chosen = brandsList().filter(x => x.weeklyStats);
+    if (!chosen.length) { toast('Pick at least one brand first (step 2).', 4500); return; }
+    if (!$('#wsOn').checked) { toast('Tick "Yes, look up my stats every Monday" first (step 1).', 4500); return; }
+    const dir = S.dataDir + (S.dataDir.includes('\\') ? '\\inbox' : '/inbox');
+    const txt = `Please set up a weekly scheduled task for me. Every Monday around 7:30 AM my time, look up the current follower, view and like numbers for each brand and account below. Use the public profile pages first. If a number is only in an analytics page (YouTube Studio, Instagram Insights, Spotify for Creators), use Chrome where I am already signed in, and read only. Never post, edit or change anything, and never enter a password.\n\n${chosen.map(x => 'Brand: ' + (x.name || 'Unnamed') + '\nAccounts:\n' + (x.accounts || '(none given yet, ask me)')).join('\n\n')}\n\nWrite the result as a JSON file in this folder: ${dir}\nName it stats-YYYY-MM-DD.json using that Monday's date. Use exactly this shape, one row per brand and platform: {"date":"YYYY-MM-DD","rows":[{"brand":"brand name","platform":"YouTube","followers":0,"views":0,"likes":0}]}\nviews means views over the last 7 days if you can find it, otherwise total views. Use 0 when a number is not available. Drop Room reads the file and fills in my Stats page by itself. Give the task access to that folder only. Never use em dashes.`;
+    try { await navigator.clipboard.writeText(txt); toast('Copied. Paste it into a Claude chat.'); } catch (e) { prompt('Copy this:', txt); }
+  };
+  $('#sAdd').onclick = async () => { await api('/api/stats', { date: $('#sD').value, platform: $('#sP').value, brand: $('#sB') ? $('#sB').value : '', followers: $('#sF').value, views: $('#sV').value, likes: $('#sL').value }); await load(); render(); };
   $('#sBulkGo').onclick = async () => {
     const rows = $('#sBulk').value.split(/\r?\n/).map(l => l.split(',').map(x => x.trim())).filter(a => a.length >= 3).map(a => ({ date: a[0], platform: a[1], followers: a[2], views: a[3], likes: a[4] }));
     await api('/api/stats', { rows }); await load(); render();
@@ -954,6 +1196,35 @@ document.addEventListener('drop', e => { const dz = $('#drop'); if (!dz) return;
   if (!SPACES.find(x => x.id === SPACE)) SPACE = SPACES[0].id;
   await switchSpace(SPACE);
   checkUpdate(false);
+})();
+
+// ---------- SPEAK instead of type (Chrome's built in speech to text) ----------
+(function () {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let last = null, rec = null, live = false, lang = 'en-US';
+  try { lang = localStorage.getItem('dr.speech') || 'en-US'; } catch (e) { /* ignore */ }
+  const btn = document.createElement('button'); btn.id = 'micBtn'; btn.className = 'pri';
+  const label = () => { btn.textContent = live ? 'Listening... press to stop' : '🎤 Speak (' + (lang === 'es-US' ? 'ES' : 'EN') + ')'; btn.classList.toggle('live', live); };
+  label(); document.body.appendChild(btn);
+  const sw = document.createElement('button'); sw.id = 'micLang'; sw.className = 'sm'; sw.style.cssText = 'position:fixed;left:228px;bottom:58px;z-index:40;font-size:11px'; sw.textContent = 'English / Español'; document.body.appendChild(sw);
+  sw.onclick = () => { lang = lang === 'en-US' ? 'es-US' : 'en-US'; try { localStorage.setItem('dr.speech', lang); } catch (e) { /* ignore */ } label(); toast(lang === 'es-US' ? 'Speaking Spanish' : 'Speaking English'); };
+  document.addEventListener('focusin', e => { if (e.target.matches && e.target.matches('textarea, input') && !/^(checkbox|radio|color|range|file|date|number|password|button)$/.test(e.target.type || '') && e.target.id !== 'micBtn') last = e.target; });
+  const put = text => {
+    if (!last || !document.contains(last)) { toast('Click inside a box first, then press Speak.', 4500); return; }
+    last.focus(); const s = last.selectionStart == null ? last.value.length : last.selectionStart, e2 = last.selectionEnd == null ? s : last.selectionEnd;
+    const pre = last.value.slice(0, s), add = (pre && !/\s$/.test(pre) ? ' ' : '') + text;
+    last.setRangeText(add, s, e2, 'end'); last.dispatchEvent(new Event('input', { bubbles: true })); last.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  btn.onclick = () => {
+    if (!SR) { toast('Speaking only works in Chrome or Edge.', 5000); return; }
+    if (live) { try { rec.stop(); } catch (e) { /* ignore */ } return; }
+    if (!last || !document.contains(last)) { toast('Click inside a box first (like the notes box), then press Speak.', 5000); return; }
+    rec = new SR(); rec.lang = lang; rec.continuous = true; rec.interimResults = false;
+    rec.onresult = ev => { for (let i = ev.resultIndex; i < ev.results.length; i++) if (ev.results[i].isFinal) put(ev.results[i][0].transcript.trim()); };
+    rec.onend = () => { live = false; label(); };
+    rec.onerror = ev => { live = false; label(); toast(ev.error === 'not-allowed' ? 'Allow the microphone when Chrome asks, then try again.' : 'Speech stopped: ' + ev.error, 5000); };
+    try { rec.start(); live = true; label(); } catch (e) { toast('Could not start the microphone.'); }
+  };
 })();
 </script>
 </body>
