@@ -69,6 +69,17 @@ label.f { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4
 .track > b.on { background: var(--accent); color: #fff; }
 .track.music > b { background: #e5ddf3; color: #5b4a8a; }
 .track.vo > b { background: #dcefe3; color: var(--green); }
+.tlbox { display: grid; grid-template-columns: 62px 1fr; gap: 0 10px; font-size: 11px; color: var(--muted); }
+.tllab { display: grid; grid-template-rows: 18px repeat(5, 26px); gap: 6px; align-items: center; }
+.tlscroll { overflow-x: auto; padding-bottom: 8px; }
+.tlin { display: grid; gap: 6px; min-width: 100%; }
+.tlin .ruler { position: relative; height: 18px; border-bottom: 1px solid var(--line); }
+.tlin .ruler i { position: absolute; top: 0; font-style: normal; font-size: 10px; padding-left: 3px; border-left: 1px solid #d9cfcb; height: 18px; white-space: nowrap; }
+.cutbar { position: relative; height: 34px; border-radius: 8px; background: #efe6e2; cursor: pointer; overflow: hidden; margin: 8px 0; }
+.cutbar .keep { position: absolute; top: 0; bottom: 0; background: var(--pink); border-left: 3px solid var(--accent); border-right: 3px solid var(--accent); }
+.cutbar .mk { position: absolute; top: 0; bottom: 0; width: 3px; background: #2b7a4b; }
+.cutbar .ph { position: absolute; top: -2px; bottom: -2px; width: 2px; background: #222; }
+.cutbtns button { padding: 8px 12px; }
 .itm { display: grid; grid-template-columns: 22px 90px 1fr auto; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .itm img { width: 90px; aspect-ratio: 16/9; object-fit: cover; border-radius: 8px; background: #ddd; }
 .itm.on { background: #fff6f8; }
@@ -163,7 +174,10 @@ let tab = (location.hash || '#today').slice(1);
 let curProject = '';
 let sel = new Set();
 let selItem = -1;
-let filt = { q: '', from: '', to: '', minSec: 0, orient: '', rule: '', month: '' };
+let filt = { q: '', from: '', to: '', minSec: 0, orient: '', rule: '', month: '', sort: 'old' };
+const clipTime = c => { const d = new Date(c.date); return isNaN(d) ? '' : d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); };
+const clipDay = c => { const d = new Date(c.date); return isNaN(d) ? c.date.slice(0, 10) : d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+const clipDayNice = c => { const d = new Date(c.date); return isNaN(d) ? c.date.slice(0, 10) : d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }); };
 let calMonth = new Date(); calMonth.setDate(1);
 let sheetInfo = null;
 let activeJob = null;
@@ -321,7 +335,7 @@ function applyFilters() {
       if (rule.to && dd > rule.to) return false;
     }
     return true;
-  }).sort((a, b) => a.date.localeCompare(b.date));
+  }).sort((a, b) => filt.sort === 'new' ? b.date.localeCompare(a.date) : a.date.localeCompare(b.date));
 }
 
 async function vFind(m) {
@@ -347,13 +361,14 @@ async function vFind(m) {
     <label class="small muted">Min sec <input type="number" id="fm" value="${filt.minSec || ''}"></label>
     <select id="fo"><option value="">Any shape</option><option value="landscape" ${filt.orient === 'landscape' ? 'selected' : ''}>Landscape</option><option value="portrait" ${filt.orient === 'portrait' ? 'selected' : ''}>Portrait</option></select>
     <select id="fr"><option value="">No sorting rule</option>${S.rules.map(r => `<option value="${r.id}" ${filt.rule === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>
+    <select id="fs"><option value="old" ${filt.sort !== 'new' ? 'selected' : ''}>Oldest first</option><option value="new" ${filt.sort === 'new' ? 'selected' : ''}>Newest first</option></select>
     <button id="fclear" class="sm">Clear</button>
   </div>
   <div class="row small muted" style="margin-top:10px">${list.length} shown <button class="sm" id="selAll">Select all shown</button><button class="sm" id="selNone">Select none</button></div></div>
-  <div class="clips" id="clips">${list.slice(0, 300).map(c => `
+  <div class="clips" id="clips">${list.slice(0, 300).map((c, i, arr) => `${i === 0 || clipDay(arr[i - 1]) !== clipDay(c) ? `<div class="dayh" style="grid-column:1/-1;font-weight:700;margin:10px 0 0;padding-top:6px;border-top:2px solid var(--line,#eee)">${esc(clipDayNice(c))}</div>` : ''}
     <div class="clip ${sel.has(c.id) ? 'sel' : ''}" data-id="${c.id}">
       <img loading="lazy" src="${B()}/media/thumb/${c.id}.jpg" alt="">
-      <div class="meta"><div class="nm">${esc(c.name)}</div><div class="muted">${c.date.slice(0, 10)} · ${fmt(c.dur)}${c.hasAudio ? '' : ' · no audio'}</div>
+      <div class="meta"><div class="nm">${esc(c.name)}</div><div class="muted"><b>${clipTime(c)}</b> · ${c.date.slice(0, 10)} · ${fmt(c.dur)}${c.hasAudio ? '' : ' · no audio'}</div>
       <input data-tag="${c.id}" placeholder="what's in it?" value="${esc(c.tags)}"><div class="row" style="margin-top:6px;gap:6px">${TR()[c.id] ? `<button class="sm" data-tr="${c.id}">Words</button>` : ''}<button class="sm danger" data-rm="${c.id}">Remove</button></div></div></div>`).join('') || '<div class="muted">No clips match.</div>'}</div>
   ${list.length > 300 ? `<p class="muted small">Showing the first 300. Narrow the dates or search to see the rest.</p>` : ''}
   <div class="stick" id="selbar" style="display:${sel.size ? 'block' : 'none'}"></div>`;
@@ -390,7 +405,8 @@ async function vFind(m) {
   bind('#ff', 'from'); bind('#ft', 'to'); bind('#fm', 'minSec', true); bind('#fo', 'orient'); bind('#fr', 'rule');
   $('#fq').onkeydown = e => { if (e.key === 'Enter') { filt.q = e.target.value; render(); } };
   $('#fq').onchange = e => { filt.q = e.target.value; render(); };
-  $('#fclear').onclick = () => { filt = { q: '', from: '', to: '', minSec: 0, orient: '', rule: '', month: '' }; render(); };
+  $('#fclear').onclick = () => { filt = { q: '', from: '', to: '', minSec: 0, orient: '', rule: '', month: '', sort: filt.sort }; render(); };
+  bind('#fs', 'sort');
   $('#selAll').onclick = () => { list.forEach(c => sel.add(c.id)); render(); };
   $('#selNone').onclick = () => { sel.clear(); render(); };
   $$('.clip').forEach(el => el.onclick = e => {
@@ -556,6 +572,175 @@ async function pollScan() {
 function durOf(it) { const c = clipById(it.clipId); if (!c) return 0; const out = it.out && it.out <= c.dur ? it.out : c.dur; return Math.max(0.1, out - (it.in || 0)) / (it.speed || 1); }
 async function saveProject(p, patch) { Object.assign(p, patch); await api('/api/project/' + p.id, patch); }
 
+// ---------- BIG TIMELINE + CUT BOX ----------
+let tlZoom = Number(localStorage.getItem('dr.tlz')) || 8, tlScrollX = 0, undoStack = [], cutMarks = { i: -1, a: null, b: null };
+const mss = s => { s = Math.max(0, Number(s) || 0); const m = Math.floor(s / 60), x = s - m * 60; return m + ':' + (x < 10 ? '0' : '') + x.toFixed(1); };
+const itSE = (it, c) => ({ s: it.in || 0, e: (it.out && it.out <= c.dur) ? it.out : c.dur });
+
+function timelineHTML(p, items, total) {
+  const z = tlZoom, W = Math.max(200, Math.ceil(total * z));
+  const steps = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600], step = steps.find(x => x * z >= 70) || 600;
+  let ticks = ''; for (let t = 0; t <= total; t += step) ticks += `<i style="left:${Math.round(t * z)}px">${fmt(t)}</i>`;
+  const wOf = it => Math.max(durOf(it) * z, 2);
+  const vid = items.map((it, i) => { const c = clipById(it.clipId); const w = wOf(it); const nm = c ? c.name.replace(/\.\w+$/, '') : ''; return `<b data-i="${i}" class="${i === selItem ? 'on' : ''}" style="width:${w}px;flex:none" title="${i + 1}. ${esc(c ? c.name : '')} (${fmtd(durOf(it))})">${w >= 16 ? i + 1 : ''}${w >= 90 ? ' ' + esc(nm.slice(0, Math.floor(w / 8))) : ''}</b>`; }).join('');
+  const spd = items.map(it => `<b style="width:${wOf(it)}px;flex:none;background:${it.speed > 1 ? '#f9dbe3' : it.speed < 1 ? '#e5ddf3' : '#f3ebe8'};cursor:default">${it.speed !== 1 && wOf(it) >= 30 ? it.speed + 'x' : ''}</b>`).join('');
+  const one = (txt, bg, col) => `<b style="width:${W}px;flex:none;${bg ? 'background:' + bg + ';' : ''}${col ? 'color:' + col + ';' : ''}cursor:default">${txt}</b>`;
+  const ts = p.titleSecs || 3;
+  return `<div class="card"><div class="row" style="justify-content:space-between"><h3>Timeline</h3>
+    <div class="row small muted">Zoom <input type="range" id="tlZ" min="1" max="40" step="1" value="${z}" style="width:150px"><button class="sm" id="tlFit">Fit all</button></div></div>
+    <div class="small muted" style="margin:2px 0 8px">Click a piece to cut it in the Cut box above. Scroll sideways to move along the video.</div>
+    <div class="tlbox"><div class="tllab"><span></span><span>VIDEO</span><span>SPEED</span><span>VO</span><span>MUSIC</span><span>TITLE</span></div>
+    <div class="tlscroll" id="tlScroll"><div class="tlin" style="width:${W}px"><div class="ruler">${ticks}</div>
+      <div class="track">${vid}</div><div class="track">${spd}</div>
+      <div class="track vo">${one(p.vo && p.vo.file ? 'voiceover' : 'none', p.vo && p.vo.file ? '' : '#f3ebe8', p.vo && p.vo.file ? '' : '#aaa')}</div>
+      <div class="track music">${one(p.music && p.music.file ? esc(p.music.file.split(/[\\/]/).pop()) : 'none', p.music && p.music.file ? '' : '#f3ebe8', p.music && p.music.file ? '' : '#aaa')}</div>
+      <div class="track">${p.title ? `<b style="width:${Math.max(ts * z, 4)}px;flex:none;background:#fff0cf;color:#8a6200;cursor:default">${esc(p.title.slice(0, 18))}</b>` : one('none', '#f3ebe8', '#aaa')}</div>
+    </div></div></div></div>`;
+}
+
+function cutCardHTML(p, items, si, sc) {
+  const player = (si && sc) ? (() => {
+    const { s, e } = itSE(si, sc); const D = sc.dur || 1;
+    return `<div class="small muted" style="margin:6px 0 2px"><b>Piece ${selItem + 1}: ${esc(sc.name)}</b> · keeping ${mss(s)} to ${mss(e)} of ${mss(D)}</div>
+    <video id="tv" src="${B()}/media/clip/${sc.id}" controls preload="metadata" style="width:100%;max-height:340px;background:#000;border-radius:10px"></video>
+    <div id="tvErr" class="hint" style="display:none">This video will not play in the browser. Use the buttons below with the first and last frame pictures, or type the cut in the box above.</div>
+    <div class="cutbar" id="tbar" title="Click to jump"><div class="keep" style="left:${s / D * 100}%;width:${Math.max(0.5, (e - s) / D * 100)}%"></div>${cutMarks.i === selItem && cutMarks.a != null ? `<div class="mk" style="left:${cutMarks.a / D * 100}%"></div>` : ''}${cutMarks.i === selItem && cutMarks.b != null ? `<div class="mk" style="left:${cutMarks.b / D * 100}%"></div>` : ''}<div class="ph" id="tph" style="left:0"></div></div>
+    <div class="row small" style="gap:6px;margin-bottom:8px"><span>Now at <b id="tnow">0:00.0</b></span>
+      <button class="sm" data-nudge="-1">-1s</button><button class="sm" data-nudge="-0.1">-0.1</button><button class="sm" data-nudge="0.1">+0.1</button><button class="sm" data-nudge="1">+1s</button>
+      <span class="muted">Keys: left and right arrows, I = start here, O = end here, S = split</span></div>
+    <div class="row cutbtns" style="gap:8px">
+      <button class="pri" id="startHere">Start here</button><button class="pri" id="endHere">End here</button><button id="playCut">Play the cut</button><button id="splitHere">Split here</button><button class="danger" id="delPiece">Delete this piece</button></div>
+    <div class="row cutbtns" style="gap:8px;margin-top:8px"><span class="small muted">Take out a middle part:</span><button id="mkA">Mark A here</button><button id="mkB">Mark B here</button><button id="rmAB">Remove A to B</button><button id="kpAB">Keep only A to B</button>
+      <span class="small muted">${cutMarks.i === selItem ? 'A ' + (cutMarks.a != null ? mss(cutMarks.a) : '-') + '  B ' + (cutMarks.b != null ? mss(cutMarks.b) : '-') : 'A -  B -'}</span></div>`;
+  })() : `<div class="hint" style="margin-top:8px">Click a piece in the timeline or the list below to open it here with a video player.</div>`;
+  return `<div class="card" id="cutCard"><div class="row" style="justify-content:space-between"><h3>Cut box</h3><button class="sm" id="undoCut" ${undoStack.length ? '' : 'disabled'}>Undo last change</button></div>
+    <div class="small muted" style="margin:4px 0 8px">Type what you want, in plain words, and press Enter. You can also press Speak (bottom left) and say it.<br>Examples: <i>remove 2:10 to 2:25</i> (video time) · <i>remove 0:05 to 0:12 from piece 3</i> · <i>keep 0:03 to 0:20 of piece 3</i> · <i>split piece 4 at 0:08</i> · <i>delete piece 5</i> · <i>no transitions</i></div>
+    <div class="row"><input id="cutCmd" placeholder="remove 2:10 to 2:25" style="flex:1;min-width:200px"><button class="pri" id="cutGo">Do it</button></div>
+    <div id="cutMsg" class="small" style="margin-top:6px;min-height:18px;color:#2b7a4b"></div>
+    ${player}</div>`;
+}
+
+// --- cut operations (all return a new items array) ---
+const cloneItems = items => JSON.parse(JSON.stringify(items));
+function partsAfterRemove(it, c, a, b) {
+  const { s, e } = itSE(it, c); a = Math.max(a, s); b = Math.min(b, e);
+  if (b - a < 0.05) throw new Error('Nothing to remove between those times.');
+  const out = [];
+  if (a - s >= 0.1) out.push(Object.assign({}, it, { in: s, out: a }));
+  if (e - b >= 0.1) out.push(Object.assign({}, it, { in: b, out: e }));
+  return out;
+}
+function opRemoveSrc(items, i, a, b) { const c = clipById(items[i].clipId); const r = items.slice(); r.splice(i, 1, ...partsAfterRemove(items[i], c, a, b)); return r; }
+function opKeep(items, i, a, b) {
+  const c = clipById(items[i].clipId); const { s, e } = itSE(items[i], c); a = Math.max(a, s); b = Math.min(b, e);
+  if (b - a < 0.1) throw new Error('That keeps less than a tenth of a second.');
+  const r = items.slice(); r[i] = Object.assign({}, items[i], { in: a, out: b }); return r;
+}
+function opSplit(items, i, t) {
+  const c = clipById(items[i].clipId); const { s, e } = itSE(items[i], c);
+  if (t - s < 0.1 || e - t < 0.1) throw new Error('Pick a spot inside the piece, at least a tenth of a second from each end.');
+  const r = items.slice(); r.splice(i, 1, Object.assign({}, items[i], { in: s, out: t }), Object.assign({}, items[i], { in: t, out: e })); return r;
+}
+function opCutTimeline(items, t0, t1) {
+  if (t1 - t0 < 0.05) throw new Error('The end time must be after the start time.');
+  let acc = 0; const r = [];
+  items.forEach(it => {
+    const c = clipById(it.clipId); if (!c) { r.push(it); return; }
+    const d = durOf(it), ts = acc, te = acc + d; acc = te;
+    if (te <= t0 || ts >= t1) { r.push(it); return; }
+    const { s } = itSE(it, c), sp = it.speed || 1;
+    const o0 = Math.max(ts, t0), o1 = Math.min(te, t1);
+    r.push(...partsAfterRemove(it, c, s + (o0 - ts) * sp, s + (o1 - ts) * sp));
+  });
+  if (r.length === items.length && JSON.stringify(r) === JSON.stringify(items)) throw new Error('Nothing is between those times.');
+  return r;
+}
+function timeAt(items, t) { let acc = 0; for (let i = 0; i < items.length; i++) { const c = clipById(items[i].clipId); if (!c) continue; const d = durOf(items[i]); if (t < acc + d) return { i, off: t - acc }; acc += d; } return null; }
+
+const TIME_RE = '(\\d+:\\d{1,2}(?::\\d{1,2})?(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)\\s*(?:s|sec|secs|second|seconds)?';
+const toSec = x => { const a = String(x).split(':').map(Number); return a.length === 3 ? a[0] * 3600 + a[1] * 60 + a[2] : a.length === 2 ? a[0] * 60 + a[1] : a[0]; };
+function parseCut(text, p) {
+  const items = cloneItems(p.items || []); if (!items.length) throw new Error('This video has no pieces yet.');
+  const t = String(text).toLowerCase().replace(/[,]+/g, ' ').replace(/\b(please|can you|could you|just|the part|the section|the bit)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  const pm = /(?:clip|piece)\s*#?(\d+)/.exec(t); const pi = pm ? Number(pm[1]) - 1 : -1;
+  if (pm && (pi < 0 || pi >= items.length)) throw new Error('There is no piece ' + pm[1] + '. This video has ' + items.length + ' pieces.');
+  if (/no transitions?|straight cuts?|hard cuts?|remove (?:all )?transitions?/.test(t)) return { patch: { transition: { type: 'none', dur: 0.5 } }, msg: 'Transitions are off. Every cut is a straight cut.' };
+  let m;
+  if ((m = /^(?:delete|remove|drop) (?:clip|piece) #?(\d+)$/.exec(t))) { const i = Number(m[1]) - 1; items.splice(i, 1); return { items, msg: 'Deleted piece ' + m[1] + '.' }; }
+  if ((m = /^move (?:clip|piece) #?(\d+) to (?:position |spot |place |#)?(\d+)$/.exec(t))) { const i = Number(m[1]) - 1, j = Number(m[2]) - 1; if (j < 0 || j >= items.length) throw new Error('There is no spot ' + m[2] + '.'); const [x] = items.splice(i, 1); items.splice(j, 0, x); return { items, msg: 'Moved piece ' + m[1] + ' to spot ' + m[2] + '.' }; }
+  if ((m = new RegExp('speed (?:of )?(?:clip|piece) #?(\\d+) (?:to )?(\\d+(?:\\.\\d+)?)x?').exec(t))) { const i = Number(m[1]) - 1; items[i].speed = Number(m[2]); return { items, msg: 'Piece ' + m[1] + ' is now ' + m[2] + 'x.' }; }
+  if ((m = new RegExp('split (?:(?:clip|piece) #?\\d+ )?(?:at |here at )?' + TIME_RE).exec(t))) {
+    const x = toSec(m[1]);
+    if (pi >= 0) return { items: opSplit(items, pi, x), msg: 'Split piece ' + (pi + 1) + ' at ' + mss(x) + ' of the clip.' };
+    const at = timeAt(items, x); if (!at) throw new Error('That time is past the end of the video.');
+    const c = clipById(items[at.i].clipId); const { s } = itSE(items[at.i], c);
+    return { items: opSplit(items, at.i, s + at.off * (items[at.i].speed || 1)), msg: 'Split the video at ' + fmt(x) + '.' };
+  }
+  const rg = new RegExp('(?:from )?' + TIME_RE + ' (?:to|until|through|and|-) ' + TIME_RE).exec(t);
+  if (rg) {
+    const a = toSec(rg[1]), b = toSec(rg[2]); const keep = /\b(keep|only)\b/.test(t);
+    if (b <= a) throw new Error('The second time has to be after the first.');
+    if (pi >= 0) return keep ? { items: opKeep(items, pi, a, b), msg: 'Piece ' + (pi + 1) + ' now keeps ' + mss(a) + ' to ' + mss(b) + '.' } : { items: opRemoveSrc(items, pi, a, b), msg: 'Removed ' + mss(a) + ' to ' + mss(b) + ' from piece ' + (pi + 1) + '.' };
+    if (keep) { let r = opCutTimeline(items, b, 1e9); if (a > 0.05) r = opCutTimeline(r, 0, a); return { items: r, msg: 'Kept only ' + fmt(a) + ' to ' + fmt(b) + ' of the video.' }; }
+    return { items: opCutTimeline(items, a, b), msg: 'Cut out ' + fmt(a) + ' to ' + fmt(b) + ' of the video.' };
+  }
+  throw new Error('I did not catch that. Try: remove 2:10 to 2:25   or   remove 0:05 to 0:12 from piece 3');
+}
+async function applyEdit(res, keepSel) {
+  const p = proj(); undoStack.push(JSON.stringify({ items: p.items, transition: p.transition })); if (undoStack.length > 30) undoStack.shift();
+  const patch = res.patch || { items: res.items };
+  await saveProject(p, patch);
+  if (res.items && !keepSel) selItem = Math.min(selItem, res.items.length - 1);
+  cutMarks = { i: -1, a: null, b: null };
+}
+window.dropRoomCut = async text => { const res = parseCut(text, proj()); await applyEdit(res); await load(); render(); return res.msg; };
+
+function wireCut(p, items, save) {
+  const msgEl = $('#cutMsg'); const say = (t, bad) => { if (msgEl) { msgEl.textContent = t; msgEl.style.color = bad ? '#a33' : '#2b7a4b'; } };
+  const run = async fn => { try { const res = fn(); await applyEdit(res, true); await load(); render(); setTimeout(() => { const m2 = $('#cutMsg'); if (m2) { m2.textContent = res.msg + ' Press Re-render to see it.'; m2.style.color = '#2b7a4b'; } }, 50); } catch (e) { say(e.message, true); toast(e.message, 5000); } };
+  const go = () => { const v = $('#cutCmd').value.trim(); if (!v) return; run(() => parseCut(v, p)); };
+  if ($('#cutGo')) { $('#cutGo').onclick = go; $('#cutCmd').onkeydown = e => { if (e.key === 'Enter') go(); }; }
+  if ($('#undoCut')) $('#undoCut').onclick = async () => { const last = undoStack.pop(); if (!last) return; const o = JSON.parse(last); await saveProject(p, o.transition ? { items: o.items, transition: o.transition } : { items: o.items }); await load(); render(); };
+  // timeline
+  const sc = $('#tlScroll'); if (sc) sc.scrollLeft = tlScrollX;
+  $$('.track [data-i]').forEach(b => b.onclick = () => { tlScrollX = sc ? sc.scrollLeft : 0; selItem = Number(b.dataset.i); cutMarks = { i: -1, a: null, b: null }; render(); });
+  if ($('#tlZ')) $('#tlZ').onchange = e => { tlZoom = Number(e.target.value); localStorage.setItem('dr.tlz', tlZoom); tlScrollX = 0; render(); };
+  if ($('#tlFit')) $('#tlFit').onclick = () => { const w = (sc ? sc.clientWidth : 700) - 8; const tot = Math.max(1, projDur(p)); tlZoom = Math.max(1, Math.min(40, Math.floor(w / tot * 10) / 10)); localStorage.setItem('dr.tlz', tlZoom); tlScrollX = 0; render(); };
+  // player
+  const tv = $('#tv'); if (!tv) return;
+  const si = items[selItem], c = clipById(si.clipId), { s, e } = itSE(si, c), D = c.dur || 1;
+  const tnow = $('#tnow'), tph = $('#tph');
+  const upd = () => { if (tnow) tnow.textContent = mss(tv.currentTime); if (tph) tph.style.left = (tv.currentTime / D * 100) + '%'; };
+  tv.addEventListener('loadedmetadata', () => { tv.currentTime = s; upd(); });
+  tv.addEventListener('timeupdate', upd); tv.addEventListener('seeked', upd);
+  tv.addEventListener('error', () => { $('#tvErr').style.display = 'block'; });
+  $('#tbar').onclick = ev => { const r = $('#tbar').getBoundingClientRect(); tv.currentTime = Math.max(0, Math.min(D, (ev.clientX - r.left) / r.width * D)); };
+  $$('[data-nudge]').forEach(b => b.onclick = () => { tv.currentTime = Math.max(0, Math.min(D, tv.currentTime + Number(b.dataset.nudge))); });
+  const now = () => Math.round(tv.currentTime * 10) / 10;
+  $('#startHere').onclick = () => run(() => { const t = now(); const r = cloneItems(items); if (t >= itSE(r[selItem], c).e - 0.1) throw new Error('The start has to be before the end.'); r[selItem].in = t; return { items: r, msg: 'Piece ' + (selItem + 1) + ' now starts at ' + mss(t) + '.' }; });
+  $('#endHere').onclick = () => run(() => { const t = now(); const r = cloneItems(items); if (t <= (r[selItem].in || 0) + 0.1) throw new Error('The end has to be after the start.'); r[selItem].out = t; return { items: r, msg: 'Piece ' + (selItem + 1) + ' now ends at ' + mss(t) + '.' }; });
+  $('#splitHere').onclick = () => run(() => ({ items: opSplit(cloneItems(items), selItem, now()), msg: 'Split piece ' + (selItem + 1) + ' at ' + mss(now()) + '.' }));
+  $('#delPiece').onclick = () => run(() => { const r = cloneItems(items); r.splice(selItem, 1); return { items: r, msg: 'Deleted piece ' + (selItem + 1) + '.' }; });
+  $('#playCut').onclick = () => { tv.currentTime = s; tv.play(); const stop = () => { if (tv.currentTime >= e - 0.03) { tv.pause(); tv.removeEventListener('timeupdate', stop); } }; tv.addEventListener('timeupdate', stop); };
+  const mark = k => { if (cutMarks.i !== selItem) cutMarks = { i: selItem, a: null, b: null }; cutMarks[k] = now(); render(); };
+  $('#mkA').onclick = () => mark('a'); $('#mkB').onclick = () => mark('b');
+  const ab = fn => () => { if (cutMarks.i !== selItem || cutMarks.a == null || cutMarks.b == null) { toast('Press Mark A here and Mark B here first.', 4000); return; } const a = Math.min(cutMarks.a, cutMarks.b), b = Math.max(cutMarks.a, cutMarks.b); run(() => fn(a, b)); };
+  $('#rmAB').onclick = ab((a, b) => ({ items: opRemoveSrc(cloneItems(items), selItem, a, b), msg: 'Removed ' + mss(a) + ' to ' + mss(b) + ' from piece ' + (selItem + 1) + '.' }));
+  $('#kpAB').onclick = ab((a, b) => ({ items: opKeep(cloneItems(items), selItem, a, b), msg: 'Piece ' + (selItem + 1) + ' now keeps ' + mss(a) + ' to ' + mss(b) + '.' }));
+  if (!window.__cutKeys) {
+    window.__cutKeys = 1;
+    document.addEventListener('keydown', ev => {
+      const v = $('#tv'); if (!v || tab !== 'edit' || ['INPUT', 'TEXTAREA', 'SELECT'].includes(ev.target.tagName) || ev.ctrlKey || ev.metaKey) return;
+      const k = ev.key;
+      if (k === 'ArrowLeft') { v.currentTime = Math.max(0, v.currentTime - (ev.shiftKey ? 1 : 0.1)); ev.preventDefault(); }
+      else if (k === 'ArrowRight') { v.currentTime = v.currentTime + (ev.shiftKey ? 1 : 0.1); ev.preventDefault(); }
+      else if (k === 'i' || k === 'I') $('#startHere').click();
+      else if (k === 'o' || k === 'O') $('#endHere').click();
+      else if (k === 's' || k === 'S') $('#splitHere').click();
+    });
+  }
+}
+
 async function vEdit(m) {
   const p = proj();
   if (!p) {
@@ -594,17 +779,11 @@ async function vEdit(m) {
       ${job && job.status === 'error' ? `<pre class="small" style="color:#a33;white-space:pre-wrap">${esc(job.error)}</pre>` : ''}
     </div>
 
-    <div class="card"><h3 style="margin-bottom:10px">Timeline</h3>
-      <div class="tl">
-        <span>VIDEO</span><div class="track">${items.map((it, i) => { const c = clipById(it.clipId); return `<b data-i="${i}" class="${i === selItem ? 'on' : ''}" style="flex:${Math.max(durOf(it), 0.2)}" title="${esc(c ? c.name : '')}">${i + 1}</b>`; }).join('')}</div>
-        <span>SPEED</span><div class="track">${items.map((it, i) => `<b style="flex:${Math.max(durOf(it), 0.2)};background:${it.speed > 1 ? '#f9dbe3' : it.speed < 1 ? '#e5ddf3' : '#f3ebe8'}">${it.speed !== 1 ? it.speed + 'x' : ''}</b>`).join('')}</div>
-        <span>VO</span><div class="track vo">${p.vo && p.vo.file ? '<b style="flex:1">voiceover</b>' : '<b style="flex:1;background:#f3ebe8;color:#aaa">none</b>'}</div>
-        <span>MUSIC</span><div class="track music">${p.music && p.music.file ? `<b style="flex:1">${esc(p.music.file.split(/[\\/]/).pop())}</b>` : '<b style="flex:1;background:#f3ebe8;color:#aaa">none</b>'}</div>
-        <span>TITLE</span><div class="track">${p.title ? `<b style="flex:${p.titleSecs || 3};background:#fff0cf;color:#8a6200">${esc(p.title.slice(0, 18))}</b><b style="flex:${Math.max(total - (p.titleSecs || 3), 0.1)};background:#f3ebe8"></b>` : '<b style="flex:1;background:#f3ebe8;color:#aaa">none</b>'}</div>
-      </div></div>
+    ${cutCardHTML(p, items, si, sc)}
+    ${timelineHTML(p, items, total)}
 
     <div class="card"><div class="row" style="justify-content:space-between"><h3>Clips in this video</h3><span class="small muted">Click a piece to see its first and last frame</span></div>
-      <div id="itemsList">${items.map((it, i) => { const c = clipById(it.clipId); if (!c) return ''; const out = it.out && it.out <= c.dur ? it.out : c.dur; return `
+      <div id="itemsList">${(() => { let acc = 0; return items.map((it, i) => { const st = acc; acc += durOf(it); const c = clipById(it.clipId); if (!c) return ''; const out = it.out && it.out <= c.dur ? it.out : c.dur; return `
         <div class="itm ${i === selItem ? 'on' : ''}" data-i="${i}">
           <b class="muted">${i + 1}</b><img src="${B()}/media/thumb/${c.id}.jpg" loading="lazy">
           <div><div style="font-weight:600">${esc(c.name)}</div>
@@ -613,8 +792,8 @@ async function vEdit(m) {
               out <input type="number" step="0.1" min="0" data-f="out" value="${Math.round(out * 10) / 10}">
               <select data-f="speed">${[0.5, 0.75, 1, 1.1, 1.25, 1.5, 2, 3].map(s => `<option value="${s}" ${Number(it.speed) === s ? 'selected' : ''}>${s}x</option>`).join('')}</select>
               <label><input type="checkbox" data-f="mute" ${it.mute ? 'checked' : ''}> mute</label>
-              <span class="muted">${fmtd(durOf(it))} of ${fmtd(c.dur)}</span></div></div>
-          <div class="row"><button class="sm" data-a="up">↑</button><button class="sm" data-a="down">↓</button><button class="sm danger" data-a="del">✕</button></div></div>`; }).join('') || '<div class="muted">No clips yet.</div>'}</div>
+              <span class="muted">${fmtd(durOf(it))} of ${fmtd(c.dur)} · starts at ${fmt(st)}</span></div></div>
+          <div class="row"><button class="sm" data-a="up">↑</button><button class="sm" data-a="down">↓</button><button class="sm danger" data-a="del">✕</button></div></div>`; }).join(''); })() || '<div class="muted">No clips yet.</div>'}</div>
       ${sc ? `<div class="row" style="margin-top:12px;gap:14px;align-items:flex-start"><div><div class="small muted">First frame (${fmtd(si.in || 0)})</div><img style="width:230px;border-radius:10px" src="${B()}/api/frame?id=${sc.id}&t=${si.in || 0}&w=460"></div><div><div class="small muted">Last frame (${fmtd(si.out || sc.dur)})</div><img style="width:230px;border-radius:10px" src="${B()}/api/frame?id=${sc.id}&t=${Math.max(0, (si.out || sc.dur) - 0.2)}&w=460"></div></div>` : ''}
     </div>
 
@@ -688,7 +867,7 @@ async function vEdit(m) {
       selItem = -1; await save({ items }); render();
     });
   });
-  $$('.track [data-i]').forEach(b => b.onclick = () => { selItem = Number(b.dataset.i); render(); });
+  wireCut(p, items, save);
   $('#nAdd').onclick = async () => {
     const t = $('#nTx').value.trim(); if (!t) return;
     const parts = $('#nAt').value.split(':').map(Number); const at = parts.length === 2 ? parts[0] * 60 + parts[1] : (parts[0] || 0);
