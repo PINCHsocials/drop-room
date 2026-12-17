@@ -659,9 +659,40 @@ function timeAt(items, t) { let acc = 0; for (let i = 0; i < items.length; i++) 
 
 const TIME_RE = '(\\d+:\\d{1,2}(?::\\d{1,2})?(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)\\s*(?:s|sec|secs|second|seconds)?';
 const toSec = x => { const a = String(x).split(':').map(Number); return a.length === 3 ? a[0] * 3600 + a[1] * 60 + a[2] : a.length === 2 ? a[0] * 60 + a[1] : a[0]; };
+function opAddClip(items, clipId, pos) {
+  const c = clipById(clipId); if (!c) throw new Error('That clip is not in the library.');
+  const r = items.slice(); pos = Math.max(0, Math.min(items.length, pos));
+  r.splice(pos, 0, { clipId, in: 0, out: c.dur || 0, speed: 1, mute: false }); return r;
+}
+function addClipCardHTML(p, items) {
+  const clips = S.clips.slice().sort((x, y) => (x.date || '').localeCompare(y.date || ''));
+  const used = new Set(items.map(i => i.clipId));
+  const opts = clips.map(c => `<option value="${c.id}">${used.has(c.id) ? '(in video) ' : ''}${esc(c.name)} · ${esc(clipTime(c))} ${esc((c.date || '').slice(0, 10))} · ${fmt(c.dur)}</option>`).join('');
+  const posOpts = `<option value="${items.length}">At the end</option><option value="0">At the very start</option>` + items.map((it, i) => { const c = clipById(it.clipId); return `<option value="${i + 1}">After piece ${i + 1}${c ? ': ' + esc(c.name.slice(0, 28)) : ''}</option>`; }).join('');
+  return `<div class="card" id="addCard"><h3>Add a clip</h3>
+    <div class="small muted" style="margin:4px 0 8px">Took one out by mistake? Press <b>Undo last change</b> in the Cut box first. To put any clip in, pick it here. It goes in as the whole clip, and you can trim it after. Clips marked "(in video)" are already in this video.</div>
+    <div class="row" style="gap:8px"><input id="acQ" placeholder="Type to search clip names" style="flex:1;min-width:160px"></div>
+    <div class="row" style="gap:8px;margin-top:8px;align-items:center"><img id="acImg" alt="" style="width:96px;height:54px;object-fit:cover;border-radius:6px;background:#e6dfe2"><select id="acSel" style="flex:1;min-width:200px">${opts}</select></div>
+    <div class="row" style="gap:8px;margin-top:8px"><select id="acPos" style="flex:1;min-width:160px">${posOpts}</select><button class="pri" id="acGo">Add it</button></div>
+    <div id="acMsg" class="small" style="margin-top:6px;min-height:18px;color:#2b7a4b"></div></div>`;
+}
+function askClaudeHTML() {
+  return `<div class="card" id="askCard"><h3>Ask Claude what to change</h3>
+    <div class="small muted" style="margin:4px 0 8px">Not sure how to do something? Write it here in plain words, like "move the bakery part to the start" or "cut the quiet part at 3:10". Press <b>Copy for Claude</b>, then paste it in your chat with Claude. Claude makes the change in this video and tells you to press Re-render.</div>
+    <textarea id="askTx" rows="3" placeholder="What do you want changed?" style="width:100%"></textarea>
+    <div class="row" style="margin-top:8px"><button class="pri" id="askCopy">Copy for Claude</button><span id="askMsg" class="small" style="color:#2b7a4b"></span></div></div>`;
+}
 function parseCut(text, p) {
   const items = cloneItems(p.items || []); if (!items.length) throw new Error('This video has no pieces yet.');
   const t = String(text).toLowerCase().replace(/[,]+/g, ' ').replace(/\b(please|can you|could you|just|the part|the section|the bit)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  const am = /^(?:add|put back|insert)\s+(?:the\s+)?(?:clip\s+)?(.+?)(?:\s+(?:at the )?(start|end|beginning)|\s+after (?:piece|clip) (\d+))?$/.exec(t);
+  if (am) {
+    const q = am[1].trim(); const hit = S.clips.filter(c => c.name.toLowerCase().includes(q));
+    if (!hit.length) throw new Error('I could not find a clip with "' + q + '" in its name. Try the Add a clip box below.');
+    const exact = hit.find(c => c.name.toLowerCase().replace(/\.[a-z0-9]+$/, '') === q) || hit[0];
+    const pos = am[3] ? Number(am[3]) : (am[2] === 'start' || am[2] === 'beginning' ? 0 : items.length);
+    return { items: opAddClip(items, exact.id, pos), msg: 'Added ' + exact.name + ' as piece ' + (pos + 1) + '.' };
+  }
   const pm = /(?:clip|piece)\s*#?(\d+)/.exec(t); const pi = pm ? Number(pm[1]) - 1 : -1;
   if (pm && (pi < 0 || pi >= items.length)) throw new Error('There is no piece ' + pm[1] + '. This video has ' + items.length + ' pieces.');
   if (/no transitions?|straight cuts?|hard cuts?|remove (?:all )?transitions?/.test(t)) return { patch: { transition: { type: 'none', dur: 0.5 } }, msg: 'Transitions are off. Every cut is a straight cut.' };
@@ -695,7 +726,32 @@ async function applyEdit(res, keepSel) {
 }
 window.dropRoomCut = async text => { const res = parseCut(text, proj()); await applyEdit(res); await load(); render(); return res.msg; };
 
+function wireExtra(p, items) {
+  const sel = $('#acSel'), img = $('#acImg'), q = $('#acQ'); if (!sel) return;
+  const all = Array.from(sel.options).map(o => ({ v: o.value, t: o.textContent }));
+  const pic = () => { if (img && sel.value) img.src = B() + '/media/thumb/' + sel.value + '.jpg'; };
+  q.oninput = () => { const w = q.value.toLowerCase().trim(); sel.innerHTML = all.filter(o => !w || o.t.toLowerCase().includes(w)).map(o => `<option value="${o.v}">${esc(o.t)}</option>`).join(''); pic(); };
+  sel.onchange = pic; pic();
+  $('#acGo').onclick = async () => {
+    const m = $('#acMsg'); try {
+      if (!sel.value) throw new Error('Pick a clip first.');
+      const res = { items: opAddClip(cloneItems(p.items || []), sel.value, Number($('#acPos').value)) };
+      await applyEdit(res, true); await load(); render();
+      setTimeout(() => { const m2 = $('#acMsg'); if (m2) m2.textContent = 'Added. Press Re-render to see it. Use Undo last change if that was a mistake.'; }, 50);
+    } catch (e) { m.textContent = e.message; m.style.color = '#a33'; }
+  };
+  $('#askCopy').onclick = async () => {
+    const t = $('#askTx').value.trim(); if (!t) { $('#askMsg').textContent = 'Write what you want first.'; $('#askMsg').style.color = '#a33'; return; }
+    const lines = ['Change request for "' + p.name + '" (' + p.aspect + ', ' + fmt(projDur(p)) + '):', t, '', 'Pieces right now:'];
+    items.forEach((it, i) => { const c = clipById(it.clipId); lines.push((i + 1) + '. ' + (c ? c.name : '?') + ' in ' + fmtd(it.in || 0) + ' out ' + fmtd(it.out || (c && c.dur) || 0) + ' speed ' + it.speed + 'x' + (it.mute ? ' muted' : '')); });
+    lines.push('', 'Please make this change in Drop Room (Edit room, project id ' + p.id + ') in my Chrome at http://localhost:4173/#edit. Ask me before cutting anything I did not mention. Do not render the final or post anything without asking me.');
+    const txt = lines.join('\n');
+    try { await navigator.clipboard.writeText(txt); $('#askMsg').textContent = 'Copied. Paste it to Claude.'; $('#askMsg').style.color = '#2b7a4b'; }
+    catch (e) { modal('<h2>Copy this</h2><textarea rows="12">' + esc(txt) + '</textarea><div class="row" style="margin-top:10px"><button class="pri" id="cpOk">OK</button></div>', () => { $('#cpOk').onclick = closeModal; }); }
+  };
+}
 function wireCut(p, items, save) {
+  wireExtra(p, items);
   const msgEl = $('#cutMsg'); const say = (t, bad) => { if (msgEl) { msgEl.textContent = t; msgEl.style.color = bad ? '#a33' : '#2b7a4b'; } };
   const run = async fn => { try { const res = fn(); await applyEdit(res, true); await load(); render(); setTimeout(() => { const m2 = $('#cutMsg'); if (m2) { m2.textContent = res.msg + ' Press Re-render to see it.'; m2.style.color = '#2b7a4b'; } }, 50); } catch (e) { say(e.message, true); toast(e.message, 5000); } };
   const go = () => { const v = $('#cutCmd').value.trim(); if (!v) return; run(() => parseCut(v, p)); };
@@ -780,6 +836,8 @@ async function vEdit(m) {
     </div>
 
     ${cutCardHTML(p, items, si, sc)}
+    ${askClaudeHTML()}
+    ${addClipCardHTML(p, items)}
     ${timelineHTML(p, items, total)}
 
     <div class="card"><div class="row" style="justify-content:space-between"><h3>Clips in this video</h3><span class="small muted">Click a piece to see its first and last frame</span></div>
