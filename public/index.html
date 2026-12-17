@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Drop Room</title>
 <style>
+.foldsum{cursor:pointer;list-style:none;padding:2px 0}.foldsum::-webkit-details-marker{display:none}.foldsum::before{content:'\25B8';display:inline-block;width:18px;font-size:16px;color:#888}details.fold[open]>.foldsum::before{content:'\25BE'}details.fold[open]>.foldsum{margin-bottom:8px}
+
 @font-face { font-family: 'Fredoka'; src: url('/fonts/Fredoka.ttf'); font-weight: 300 700; }
 :root {
   --bg: #f6f1ee; --card: #fffdfb; --side: #fbf6f3; --ink: #2b2326; --muted: #8b7d81; --line: #eadfdc;
@@ -797,6 +799,7 @@ function wireCut(p, items, save) {
   }
 }
 
+const foldOpen = k => { try { return localStorage.getItem('dr.fold.' + k) === '0' ? '' : 'open'; } catch (e) { return 'open'; } };
 async function vEdit(m) {
   const p = proj();
   if (!p) {
@@ -840,7 +843,7 @@ async function vEdit(m) {
     ${addClipCardHTML(p, items)}
     ${timelineHTML(p, items, total)}
 
-    <div class="card"><div class="row" style="justify-content:space-between"><h3>Clips in this video</h3><span class="small muted">Click a piece to see its first and last frame</span></div>
+    <details class="card fold" data-fold="clips" ${foldOpen('clips')}><summary class="foldsum"><h3 style="display:inline">Clips in this video</h3> <span class="small muted">${items.length} pieces. Click a piece to see its first and last frame</span></summary>
       <div id="itemsList">${(() => { let acc = 0; return items.map((it, i) => { const st = acc; acc += durOf(it); const c = clipById(it.clipId); if (!c) return ''; const out = it.out && it.out <= c.dur ? it.out : c.dur; return `
         <div class="itm ${i === selItem ? 'on' : ''}" data-i="${i}">
           <b class="muted">${i + 1}</b><img src="${B()}/media/thumb/${c.id}.jpg" loading="lazy">
@@ -853,7 +856,7 @@ async function vEdit(m) {
               <span class="muted">${fmtd(durOf(it))} of ${fmtd(c.dur)} · starts at ${fmt(st)}</span></div></div>
           <div class="row"><button class="sm" data-a="up">↑</button><button class="sm" data-a="down">↓</button><button class="sm danger" data-a="del">✕</button></div></div>`; }).join(''); })() || '<div class="muted">No clips yet.</div>'}</div>
       ${sc ? `<div class="row" style="margin-top:12px;gap:14px;align-items:flex-start"><div><div class="small muted">First frame (${fmtd(si.in || 0)})</div><img style="width:230px;border-radius:10px" src="${B()}/api/frame?id=${sc.id}&t=${si.in || 0}&w=460"></div><div><div class="small muted">Last frame (${fmtd(si.out || sc.dur)})</div><img style="width:230px;border-radius:10px" src="${B()}/api/frame?id=${sc.id}&t=${Math.max(0, (si.out || sc.dur) - 0.2)}&w=460"></div></div>` : ''}
-    </div>
+    </details>
 
     <div class="card"><h3>Tell Claude what to change</h3><div class="small muted" style="margin:4px 0 10px">Type or speak what you want changed, with the time in the video (press the Speak button, bottom left, while the box is selected). Then press <b>Copy notes for Claude</b> and paste them into your chat with Claude. Claude opens this page in Chrome and makes the changes, then you press re-render.</div>
       <div class="row"><input id="nAt" placeholder="0:42" style="width:70px"><input id="nTx" placeholder="Cut the pause here" style="flex:1;min-width:180px"><button id="nAdd" class="sm pri">Add note</button></div>
@@ -862,7 +865,7 @@ async function vEdit(m) {
   </div>
 
   <div>
-    <div class="card"><h3>Steps</h3>${steps.map((s, i) => `<div class="step"><span class="dot ${s[1] ? 'ok' : i === firstOpen ? 'now' : ''}"></span><span ${s[1] ? '' : 'class="muted"'}>${s[0]}</span></div>`).join('')}</div>
+    <details class="card fold" data-fold="steps" ${foldOpen('steps')}><summary class="foldsum"><h3 style="display:inline">Steps for this video</h3> <span class="small muted">${steps.filter(x => x[1]).length} of ${steps.length} done</span></summary>${steps.map((s, i) => `<div class="step"><span class="dot ${s[1] ? 'ok' : i === firstOpen ? 'now' : ''}"></span><span ${s[1] ? '' : 'class="muted"'}>${s[0]}</span></div>`).join('')}</details>
     <div class="card"><h3>This video</h3>
       <label class="f">Name</label><input id="pName" value="${esc(p.name)}" style="width:100%">
       <label class="f">Title on screen (first seconds)</label><input id="pTitle" value="${esc(p.title)}" style="width:100%" placeholder="a week in my life">
@@ -926,6 +929,7 @@ async function vEdit(m) {
     });
   });
   wireCut(p, items, save);
+  $$('details.fold').forEach(d => d.addEventListener('toggle', () => { try { localStorage.setItem('dr.fold.' + d.dataset.fold, d.open ? '1' : '0'); } catch (e) {} }));
   $('#nAdd').onclick = async () => {
     const t = $('#nTx').value.trim(); if (!t) return;
     const parts = $('#nAt').value.split(':').map(Number); const at = parts.length === 2 ? parts[0] * 60 + parts[1] : (parts[0] || 0);
