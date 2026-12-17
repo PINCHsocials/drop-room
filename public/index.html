@@ -74,7 +74,14 @@ label.f { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4
 .tlbox { display: grid; grid-template-columns: 62px 1fr; gap: 0 10px; font-size: 11px; color: var(--muted); }
 .tllab { display: grid; grid-template-rows: 18px repeat(5, 26px); gap: 6px; align-items: center; }
 .tlscroll { overflow-x: auto; padding-bottom: 8px; }
-.tlin { display: grid; gap: 6px; min-width: 100%; }
+.tlin { display: grid; gap: 6px; min-width: 100%; position: relative; }
+.tlin .track { gap: 0; }
+.tlin .track > b { box-shadow: inset -1px 0 0 #fff; }
+.tlin .ruler { cursor: crosshair; }
+.tlsel { position: absolute; top: 0; bottom: 0; background: rgba(224,36,75,.18); border-left: 2px solid #e0244b; border-right: 2px solid #e0244b; pointer-events: none; z-index: 2; }
+.tlmk { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #e0244b; opacity: .55; pointer-events: none; z-index: 2; }
+.tlhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #e0244b; pointer-events: none; z-index: 3; }
+.tlhead::before { content: ''; position: absolute; top: 0; left: -5px; border: 6px solid transparent; border-top-color: #e0244b; }
 .tlin .ruler { position: relative; height: 18px; border-bottom: 1px solid var(--line); }
 .tlin .ruler i { position: absolute; top: 0; font-style: normal; font-size: 10px; padding-left: 3px; border-left: 1px solid #d9cfcb; height: 18px; white-space: nowrap; }
 .cutbar { position: relative; height: 34px; border-radius: 8px; background: #efe6e2; cursor: pointer; overflow: hidden; margin: 8px 0; }
@@ -575,24 +582,31 @@ function durOf(it) { const c = clipById(it.clipId); if (!c) return 0; const out 
 async function saveProject(p, patch) { Object.assign(p, patch); await api('/api/project/' + p.id, patch); }
 
 // ---------- BIG TIMELINE + CUT BOX ----------
-let tlZoom = Number(localStorage.getItem('dr.tlz')) || 8, tlScrollX = 0, undoStack = [], cutMarks = { i: -1, a: null, b: null };
-const mss = s => { s = Math.max(0, Number(s) || 0); const m = Math.floor(s / 60), x = s - m * 60; return m + ':' + (x < 10 ? '0' : '') + x.toFixed(1); };
+let tlA = null, tlB = null, tlHead = null, tlZoom = Number(localStorage.getItem('dr.tlz')) || 8, tlScrollX = 0, undoStack = [], cutMarks = { i: -1, a: null, b: null };
+const mss = (s, d = 1) => { s = Math.max(0, Number(s) || 0); const m = Math.floor(s / 60), x = s - m * 60; return m + ':' + (x < 10 ? '0' : '') + x.toFixed(d); };
+const ZMAX = 3000, zToV = z => Math.round(100 * Math.log(Math.max(1, z)) / Math.log(ZMAX)), vToZ = v => Math.round(Math.pow(ZMAX, v / 100) * 10) / 10;
 const itSE = (it, c) => ({ s: it.in || 0, e: (it.out && it.out <= c.dur) ? it.out : c.dur });
 
 function timelineHTML(p, items, total) {
   const z = tlZoom, W = Math.max(200, Math.ceil(total * z));
-  const steps = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600], step = steps.find(x => x * z >= 70) || 600;
-  let ticks = ''; for (let t = 0; t <= total; t += step) ticks += `<i style="left:${Math.round(t * z)}px">${fmt(t)}</i>`;
+  const steps = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600], step = steps.find(x => x * z >= 70) || 600;
+  const dd = step < 0.1 ? 2 : step < 1 ? 1 : 0;
+  let ticks = ''; for (let k = 0; k * step <= total + 1e-9; k++) { const t = k * step; ticks += `<i style="left:${Math.round(t * z)}px">${dd ? mss(t, dd) : fmt(t)}</i>`; }
   const wOf = it => Math.max(durOf(it) * z, 2);
   const vid = items.map((it, i) => { const c = clipById(it.clipId); const w = wOf(it); const nm = c ? c.name.replace(/\.\w+$/, '') : ''; return `<b data-i="${i}" class="${i === selItem ? 'on' : ''}" style="width:${w}px;flex:none" title="${i + 1}. ${esc(c ? c.name : '')} (${fmtd(durOf(it))})">${w >= 16 ? i + 1 : ''}${w >= 90 ? ' ' + esc(nm.slice(0, Math.floor(w / 8))) : ''}</b>`; }).join('');
   const spd = items.map(it => `<b style="width:${wOf(it)}px;flex:none;background:${it.speed > 1 ? '#f9dbe3' : it.speed < 1 ? '#e5ddf3' : '#f3ebe8'};cursor:default">${it.speed !== 1 && wOf(it) >= 30 ? it.speed + 'x' : ''}</b>`).join('');
   const one = (txt, bg, col) => `<b style="width:${W}px;flex:none;${bg ? 'background:' + bg + ';' : ''}${col ? 'color:' + col + ';' : ''}cursor:default">${txt}</b>`;
   const ts = p.titleSecs || 3;
   return `<div class="card"><div class="row" style="justify-content:space-between"><h3>Timeline</h3>
-    <div class="row small muted">Zoom <input type="range" id="tlZ" min="1" max="40" step="1" value="${z}" style="width:150px"><button class="sm" id="tlFit">Fit all</button></div></div>
-    <div class="small muted" style="margin:2px 0 8px">Click a piece to cut it in the Cut box above. Scroll sideways to move along the video.</div>
+    <div class="row small muted">Zoom <button class="sm" id="tlOut" title="Zoom out">-</button><input type="range" id="tlZ" min="0" max="100" step="1" value="${zToV(z)}" style="width:150px"><button class="sm" id="tlIn" title="Zoom in">+</button><button class="sm" id="tlFit">Fit all</button></div></div>
+    <div class="small muted" style="margin:2px 0 6px"><b>To take a part out:</b> 1. Click on the pink VIDEO row where the part starts. 2. Press <b>Start of the part to remove</b>. 3. Click where the part ends. 4. Press <b>End of the part to remove</b>. 5. Press <b>Delete what is between</b>. It can cover more than one clip. To stretch the timeline out for millisecond cuts, press <b>+</b> (or hold Ctrl and roll the mouse wheel on it).</div>
+    <div class="row" style="gap:8px;margin-bottom:8px"><button class="pri sm" id="tlA">Start of the part to remove</button><button class="pri sm" id="tlB">End of the part to remove</button><button class="danger sm" id="tlRm" ${tlA != null && tlB != null ? '' : 'disabled'}>Delete what is between</button><button class="sm" id="tlClr">Clear marks</button>
+      <span class="small muted">${tlA != null ? 'Start ' + mss(tlA, 3) : 'Start not set'} · ${tlB != null ? 'End ' + mss(tlB, 3) : 'End not set'}</span></div>
+    <div class="row" style="gap:8px;margin-bottom:8px"><button class="pri sm" id="tlCut">Cut at the red line (S)</button><button class="danger sm" id="tlDel">Delete the picked piece (Delete key)</button><button class="sm" id="tlUndo" ${undoStack.length ? '' : 'disabled'}>Undo</button>
+      <span class="small muted">Nudge the red line:</span><button class="sm" data-hn="-1">-1s</button><button class="sm" data-hn="-0.1">-0.1</button><button class="sm" data-hn="-0.01">-0.01</button><button class="sm" data-hn="0.01">+0.01</button><button class="sm" data-hn="0.1">+0.1</button><button class="sm" data-hn="1">+1s</button>
+      <span class="small muted">${tlHead != null && tlHead <= total ? 'Red line at ' + mss(tlHead, 3) : 'No red line yet'}${selItem >= 0 ? ' · piece ' + (selItem + 1) + ' picked' : ''}</span></div>
     <div class="tlbox"><div class="tllab"><span></span><span>VIDEO</span><span>SPEED</span><span>VO</span><span>MUSIC</span><span>TITLE</span></div>
-    <div class="tlscroll" id="tlScroll"><div class="tlin" style="width:${W}px"><div class="ruler">${ticks}</div>
+    <div class="tlscroll" id="tlScroll"><div class="tlin" style="width:${W}px">${tlA != null && tlB != null ? `<div class="tlsel" style="left:${Math.round(Math.min(tlA, tlB) * z)}px;width:${Math.max(2, Math.round(Math.abs(tlB - tlA) * z))}px"></div>` : tlA != null ? `<div class="tlmk" style="left:${Math.round(tlA * z)}px"></div>` : tlB != null ? `<div class="tlmk" style="left:${Math.round(tlB * z)}px"></div>` : ''}${tlHead != null && tlHead <= total ? `<div class="tlhead" style="left:${Math.round(tlHead * z)}px"></div>` : ''}<div class="ruler">${ticks}</div>
       <div class="track">${vid}</div><div class="track">${spd}</div>
       <div class="track vo">${one(p.vo && p.vo.file ? 'voiceover' : 'none', p.vo && p.vo.file ? '' : '#f3ebe8', p.vo && p.vo.file ? '' : '#aaa')}</div>
       <div class="track music">${one(p.music && p.music.file ? esc(p.music.file.split(/[\\/]/).pop()) : 'none', p.music && p.music.file ? '' : '#f3ebe8', p.music && p.music.file ? '' : '#aaa')}</div>
@@ -640,7 +654,7 @@ function opKeep(items, i, a, b) {
 }
 function opSplit(items, i, t) {
   const c = clipById(items[i].clipId); const { s, e } = itSE(items[i], c);
-  if (t - s < 0.1 || e - t < 0.1) throw new Error('Pick a spot inside the piece, at least a tenth of a second from each end.');
+  if (t - s < 0.01 || e - t < 0.01) throw new Error('Pick a spot inside the piece, at least a hundredth of a second from each end.');
   const r = items.slice(); r.splice(i, 1, Object.assign({}, items[i], { in: s, out: t }), Object.assign({}, items[i], { in: t, out: e })); return r;
 }
 function opCutTimeline(items, t0, t1) {
@@ -766,9 +780,36 @@ function wireCut(p, items, save) {
   if ($('#undoCut')) $('#undoCut').onclick = async () => { const last = undoStack.pop(); if (!last) return; const o = JSON.parse(last); await saveProject(p, o.transition ? { items: o.items, transition: o.transition } : { items: o.items }); await load(); render(); };
   // timeline
   const sc = $('#tlScroll'); if (sc) sc.scrollLeft = tlScrollX;
-  $$('.track [data-i]').forEach(b => b.onclick = () => { tlScrollX = sc ? sc.scrollLeft : 0; selItem = Number(b.dataset.i); cutMarks = { i: -1, a: null, b: null }; render(); });
-  if ($('#tlZ')) $('#tlZ').onchange = e => { tlZoom = Number(e.target.value); localStorage.setItem('dr.tlz', tlZoom); tlScrollX = 0; render(); };
-  if ($('#tlFit')) $('#tlFit').onclick = () => { const w = (sc ? sc.clientWidth : 700) - 8; const tot = Math.max(1, projDur(p)); tlZoom = Math.max(1, Math.min(40, Math.floor(w / tot * 10) / 10)); localStorage.setItem('dr.tlz', tlZoom); tlScrollX = 0; render(); };
+  const zoomTo = (nz, anchorT, anchorPx) => { nz = Math.max(1, Math.min(ZMAX, nz)); const t = anchorT != null ? anchorT : ((sc ? sc.scrollLeft + sc.clientWidth / 2 : 0) / tlZoom); const px = anchorPx != null ? anchorPx : (sc ? sc.clientWidth / 2 : 0); tlZoom = nz; localStorage.setItem('dr.tlz', tlZoom); tlScrollX = Math.max(0, t * nz - px); render(); };
+  if ($('#tlZ')) $('#tlZ').onchange = e => zoomTo(vToZ(Number(e.target.value)));
+  if ($('#tlIn')) $('#tlIn').onclick = () => zoomTo(tlZoom * 2);
+  if ($('#tlOut')) $('#tlOut').onclick = () => zoomTo(tlZoom / 2);
+  if ($('#tlFit')) $('#tlFit').onclick = () => { const w = (sc ? sc.clientWidth : 700) - 8; const tot = Math.max(1, projDur(p)); tlZoom = Math.max(1, Math.min(ZMAX, Math.floor(w / tot * 10) / 10)); localStorage.setItem('dr.tlz', tlZoom); tlScrollX = 0; render(); };
+  if (sc) sc.onwheel = e => { if (!(e.ctrlKey || e.altKey)) return; e.preventDefault(); const r = sc.getBoundingClientRect(); const px = e.clientX - r.left; zoomTo(tlZoom * (e.deltaY < 0 ? 1.4 : 1 / 1.4), (sc.scrollLeft + px) / tlZoom, px); };
+  $$('[data-hn]').forEach(b => b.onclick = () => { const tot = projDur(p); tlHead = Math.max(0, Math.min(tot - 0.001, (tlHead == null ? 0 : tlHead) + Number(b.dataset.hn))); const at = timeAt(items, tlHead); if (at) selItem = at.i; tlScrollX = sc ? sc.scrollLeft : 0; render(); });
+  const tlin = $('.tlin');
+  const setHead = e => { if (!tlin) return; const r = tlin.getBoundingClientRect(); tlHead = Math.max(0, Math.min(projDur(p) - 0.01, (e.clientX - r.left) / tlZoom)); const at = timeAt(items, tlHead); if (at) selItem = at.i; tlScrollX = sc ? sc.scrollLeft : 0; cutMarks = { i: -1, a: null, b: null }; render(); };
+  $$('.track [data-i]').forEach(b => b.onclick = setHead);
+  if ($('.tlin .ruler')) $('.tlin .ruler').onclick = setHead;
+  const runT = fn => run(() => { const r = fn(); setTimeout(() => toast(r.msg + ' Press Re-render to see it.', 4500), 150); return r; });
+  if ($('#tlCut')) $('#tlCut').onclick = () => {
+    if (tlHead == null) { toast('Click on the pink VIDEO row first, to put the red line where you want to cut.', 5000); return; }
+    runT(() => { const at = timeAt(items, tlHead); if (!at) throw new Error('The red line is past the end of the video.'); const it = items[at.i]; const { s } = itSE(it, clipById(it.clipId)); const r = opSplit(cloneItems(items), at.i, s + at.off * (it.speed || 1)); selItem = at.i + 1; return { items: r, msg: 'Cut at ' + mss(tlHead, 3) + '.' }; });
+  };
+  if ($('#tlDel')) $('#tlDel').onclick = () => {
+    if (selItem < 0) { toast('Click the part you want to take out first, so it turns dark.', 5000); return; }
+    runT(() => { const r = cloneItems(items); const n = selItem + 1; r.splice(selItem, 1); selItem = -1; const tot = r.reduce((a, it) => a + durOf(it), 0); if (tlHead != null && tlHead > tot) tlHead = null; return { items: r, msg: 'Deleted piece ' + n + '.' }; });
+  };
+  const needHead = () => { if (tlHead == null) { toast('Click on the pink VIDEO row first, to put the red line there.', 5000); return false; } return true; };
+  if ($('#tlA')) $('#tlA').onclick = () => { if (!needHead()) return; tlA = tlHead; tlScrollX = sc ? sc.scrollLeft : 0; render(); };
+  if ($('#tlB')) $('#tlB').onclick = () => { if (!needHead()) return; tlB = tlHead; tlScrollX = sc ? sc.scrollLeft : 0; render(); };
+  if ($('#tlClr')) $('#tlClr').onclick = () => { tlA = tlB = null; tlScrollX = sc ? sc.scrollLeft : 0; render(); };
+  if ($('#tlRm')) $('#tlRm').onclick = () => {
+    if (tlA == null || tlB == null) { toast('Set the start and the end first.', 4000); return; }
+    const a = Math.min(tlA, tlB), b = Math.max(tlA, tlB);
+    runT(() => { const r = opCutTimeline(cloneItems(items), a, b); tlA = tlB = null; tlHead = a; selItem = -1; return { items: r, msg: 'Removed ' + mss(a, 3) + ' to ' + mss(b, 3) + '.' }; });
+  };
+  if ($('#tlUndo')) $('#tlUndo').onclick = () => { const u = $('#undoCut'); if (u && !u.disabled) u.click(); };
   // player
   const tv = $('#tv'); if (!tv) return;
   const si = items[selItem], c = clipById(si.clipId), { s, e } = itSE(si, c), D = c.dur || 1;
@@ -790,6 +831,14 @@ function wireCut(p, items, save) {
   const ab = fn => () => { if (cutMarks.i !== selItem || cutMarks.a == null || cutMarks.b == null) { toast('Press Mark A here and Mark B here first.', 4000); return; } const a = Math.min(cutMarks.a, cutMarks.b), b = Math.max(cutMarks.a, cutMarks.b); run(() => fn(a, b)); };
   $('#rmAB').onclick = ab((a, b) => ({ items: opRemoveSrc(cloneItems(items), selItem, a, b), msg: 'Removed ' + mss(a) + ' to ' + mss(b) + ' from piece ' + (selItem + 1) + '.' }));
   $('#kpAB').onclick = ab((a, b) => ({ items: opKeep(cloneItems(items), selItem, a, b), msg: 'Piece ' + (selItem + 1) + ' now keeps ' + mss(a) + ' to ' + mss(b) + '.' }));
+  if (!window.__tlKeys) {
+    window.__tlKeys = 1;
+    document.addEventListener('keydown', ev => {
+      if (tab !== 'edit' || ['INPUT', 'TEXTAREA', 'SELECT'].includes(ev.target.tagName) || ev.ctrlKey || ev.metaKey || $('#modal').innerHTML.trim()) return;
+      if (ev.key === 's' || ev.key === 'S') { const b = tlHead != null ? $('#tlCut') : $('#splitHere'); if (b) { b.click(); ev.preventDefault(); } }
+      else if (ev.key === 'Delete' || ev.key === 'Backspace') { const b = $('#tlDel'); if (b && selItem >= 0) { b.click(); ev.preventDefault(); } }
+    });
+  }
   if (!window.__cutKeys) {
     window.__cutKeys = 1;
     document.addEventListener('keydown', ev => {
@@ -799,7 +848,6 @@ function wireCut(p, items, save) {
       else if (k === 'ArrowRight') { v.currentTime = v.currentTime + (ev.shiftKey ? 1 : 0.1); ev.preventDefault(); }
       else if (k === 'i' || k === 'I') $('#startHere').click();
       else if (k === 'o' || k === 'O') $('#endHere').click();
-      else if (k === 's' || k === 'S') $('#splitHere').click();
     });
   }
 }
