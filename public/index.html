@@ -661,6 +661,11 @@ function timeAt(items, t) { let acc = 0; for (let i = 0; i < items.length; i++) 
 
 const TIME_RE = '(\\d+:\\d{1,2}(?::\\d{1,2})?(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)\\s*(?:s|sec|secs|second|seconds)?';
 const toSec = x => { const a = String(x).split(':').map(Number); return a.length === 3 ? a[0] * 3600 + a[1] * 60 + a[2] : a.length === 2 ? a[0] * 60 + a[1] : a[0]; };
+function autoPos(items, clipId) {
+  const c = clipById(clipId); const d = c && c.date ? c.date : ''; let pos = 0;
+  items.forEach((it, i) => { const x = clipById(it.clipId); if (x && x.date && d && x.date <= d) pos = i + 1; });
+  return pos;
+}
 function opAddClip(items, clipId, pos) {
   const c = clipById(clipId); if (!c) throw new Error('That clip is not in the library.');
   const r = items.slice(); pos = Math.max(0, Math.min(items.length, pos));
@@ -670,7 +675,7 @@ function addClipCardHTML(p, items) {
   const clips = S.clips.slice().sort((x, y) => (x.date || '').localeCompare(y.date || ''));
   const used = new Set(items.map(i => i.clipId));
   const opts = clips.map(c => `<option value="${c.id}">${used.has(c.id) ? '(in video) ' : ''}${esc(c.name)} · ${esc(clipTime(c))} ${esc((c.date || '').slice(0, 10))} · ${fmt(c.dur)}</option>`).join('');
-  const posOpts = `<option value="${items.length}">At the end</option><option value="0">At the very start</option>` + items.map((it, i) => { const c = clipById(it.clipId); return `<option value="${i + 1}">After piece ${i + 1}${c ? ': ' + esc(c.name.slice(0, 28)) : ''}</option>`; }).join('');
+  const posOpts = `<option value="auto">In date and time order (where it belongs)</option><option value="${items.length}">At the end</option><option value="0">At the very start</option>` + items.map((it, i) => { const c = clipById(it.clipId); return `<option value="${i + 1}">After piece ${i + 1}${c ? ': ' + esc(c.name.slice(0, 28)) : ''}</option>`; }).join('');
   return `<div class="card" id="addCard"><h3>Add a clip</h3>
     <div class="small muted" style="margin:4px 0 8px">Took one out by mistake? Press <b>Undo last change</b> in the Cut box first. To put any clip in, pick it here. It goes in as the whole clip, and you can trim it after. Clips marked "(in video)" are already in this video.</div>
     <div class="row" style="gap:8px"><input id="acQ" placeholder="Type to search clip names" style="flex:1;min-width:160px"></div>
@@ -687,12 +692,12 @@ function askClaudeHTML() {
 function parseCut(text, p) {
   const items = cloneItems(p.items || []); if (!items.length) throw new Error('This video has no pieces yet.');
   const t = String(text).toLowerCase().replace(/[,]+/g, ' ').replace(/\b(please|can you|could you|just|the part|the section|the bit)\b/g, ' ').replace(/\s+/g, ' ').trim();
-  const am = /^(?:add|put back|insert)\s+(?:the\s+)?(?:clip\s+)?(.+?)(?:\s+(?:at the )?(start|end|beginning)|\s+after (?:piece|clip) (\d+))?$/.exec(t);
+  const am = /^(?:add|put back|insert)\s+(?:the\s+)?(?:clip\s+)?(.+?)(?:\s+(?:at the )?(start|end|beginning)|\s+after (?:piece|clip) (\d+)|\s+(in order|in date order|chronologically|by date|by time))?$/.exec(t);
   if (am) {
     const q = am[1].trim(); const hit = S.clips.filter(c => c.name.toLowerCase().includes(q));
     if (!hit.length) throw new Error('I could not find a clip with "' + q + '" in its name. Try the Add a clip box below.');
     const exact = hit.find(c => c.name.toLowerCase().replace(/\.[a-z0-9]+$/, '') === q) || hit[0];
-    const pos = am[3] ? Number(am[3]) : (am[2] === 'start' || am[2] === 'beginning' ? 0 : items.length);
+    const pos = am[4] ? autoPos(items, exact.id) : am[3] ? Number(am[3]) : (am[2] === 'start' || am[2] === 'beginning' ? 0 : items.length);
     return { items: opAddClip(items, exact.id, pos), msg: 'Added ' + exact.name + ' as piece ' + (pos + 1) + '.' };
   }
   const pm = /(?:clip|piece)\s*#?(\d+)/.exec(t); const pi = pm ? Number(pm[1]) - 1 : -1;
@@ -737,9 +742,9 @@ function wireExtra(p, items) {
   $('#acGo').onclick = async () => {
     const m = $('#acMsg'); try {
       if (!sel.value) throw new Error('Pick a clip first.');
-      const res = { items: opAddClip(cloneItems(p.items || []), sel.value, Number($('#acPos').value)) };
+      const pv = $('#acPos').value; const at = pv === 'auto' ? autoPos(p.items || [], sel.value) : Number(pv); const res = { items: opAddClip(cloneItems(p.items || []), sel.value, at) }; window.__lastAddPos = at;
       await applyEdit(res, true); await load(); render();
-      setTimeout(() => { const m2 = $('#acMsg'); if (m2) m2.textContent = 'Added. Press Re-render to see it. Use Undo last change if that was a mistake.'; }, 50);
+      setTimeout(() => { const m2 = $('#acMsg'); if (m2) m2.textContent = 'Added as piece ' + (window.__lastAddPos + 1) + '. Press Re-render to see it. Use Undo last change if that was a mistake.'; }, 50);
     } catch (e) { m.textContent = e.message; m.style.color = '#a33'; }
   };
   $('#askCopy').onclick = async () => {
