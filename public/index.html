@@ -615,11 +615,11 @@ function cutCardHTML(p, items, si, sc) {
     <div class="row cutbtns" style="gap:8px;margin-top:8px"><span class="small muted">Take out a middle part:</span><button id="mkA">Mark A here</button><button id="mkB">Mark B here</button><button id="rmAB">Remove A to B</button><button id="kpAB">Keep only A to B</button>
       <span class="small muted">${cutMarks.i === selItem ? 'A ' + (cutMarks.a != null ? mss(cutMarks.a) : '-') + '  B ' + (cutMarks.b != null ? mss(cutMarks.b) : '-') : 'A -  B -'}</span></div>`;
   })() : `<div class="hint" style="margin-top:8px">Click a piece in the timeline or the list below to open it here with a video player.</div>`;
-  return `<div class="card" id="cutCard"><div class="row" style="justify-content:space-between"><h3>Cut box</h3><button class="sm" id="undoCut" ${undoStack.length ? '' : 'disabled'}>Undo last change</button></div>
+  return `<details class="card fold" id="cutCard" data-fold="cut" ${foldOpen('cut')}><summary class="foldsum"><h3 style="display:inline">Cut box</h3></summary><div class="row" style="justify-content:flex-end;margin-bottom:6px"><button class="sm" id="undoCut" ${undoStack.length ? '' : 'disabled'}>Undo last change</button></div>
     <div class="small muted" style="margin:4px 0 8px">Type what you want, in plain words, and press Enter. You can also press Speak (bottom left) and say it.<br>Examples: <i>remove 2:10 to 2:25</i> (video time) · <i>remove 0:05 to 0:12 from piece 3</i> · <i>keep 0:03 to 0:20 of piece 3</i> · <i>split piece 4 at 0:08</i> · <i>delete piece 5</i> · <i>no transitions</i></div>
     <div class="row"><input id="cutCmd" placeholder="remove 2:10 to 2:25" style="flex:1;min-width:200px"><button class="pri" id="cutGo">Do it</button></div>
     <div id="cutMsg" class="small" style="margin-top:6px;min-height:18px;color:#2b7a4b"></div>
-    ${player}</div>`;
+    ${player}</details>`;
 }
 
 // --- cut operations (all return a new items array) ---
@@ -866,7 +866,7 @@ async function vEdit(m) {
 
   <div>
     <details class="card fold" data-fold="steps" ${foldOpen('steps')}><summary class="foldsum"><h3 style="display:inline">Steps for this video</h3> <span class="small muted">${steps.filter(x => x[1]).length} of ${steps.length} done</span></summary>${steps.map((s, i) => `<div class="step"><span class="dot ${s[1] ? 'ok' : i === firstOpen ? 'now' : ''}"></span><span ${s[1] ? '' : 'class="muted"'}>${s[0]}</span></div>`).join('')}</details>
-    <div class="card"><h3>This video</h3>
+    <details class="card fold" data-fold="video" ${foldOpen('video')}><summary class="foldsum"><h3 style="display:inline">This video</h3></summary>
       <label class="f">Name</label><input id="pName" value="${esc(p.name)}" style="width:100%">
       <label class="f">Title on screen (first seconds)</label><input id="pTitle" value="${esc(p.title)}" style="width:100%" placeholder="a week in my life">
       ${brandsList().length > 1 ? `<label class="f">Brand (sets the title color)</label><select id="pBrand" style="width:100%"><option value="">First brand</option>${brandsList().map(x => `<option value="${x.id}" ${p.brandId === x.id ? 'selected' : ''}>${esc(x.name || 'Unnamed brand')}</option>`).join('')}</select>` : ''}
@@ -887,11 +887,11 @@ async function vEdit(m) {
       <label class="f">Voiceover audio file (full path, optional)</label><input id="pVo" value="${esc(p.vo ? p.vo.file : '')}" style="width:100%" placeholder="C:\\Users\\you\\Music\\vo.m4a">
       <div class="row" style="margin-top:10px;justify-content:space-between"><label class="f" style="margin:0">Captions (paste an .srt)</label><button class="sm" id="autoCap">Make captions from what was said</button></div><textarea id="pSrt" rows="4" placeholder="1&#10;00:00:00,000 --> 00:00:02,000&#10;hey">${esc(p.srt)}</textarea>
       <div class="small muted">Ask Claude to make the .srt from your transcript, then paste it here.</div>
-    </div>
-    <div class="card"><h3>Post text</h3>
+    </details>
+    <details class="card fold" data-fold="post" ${foldOpen('post')}><summary class="foldsum"><h3 style="display:inline">Post text</h3></summary>
       <label class="f">Caption for the post</label><textarea id="pCap" rows="3" placeholder="short and chill">${esc(p.caption)}</textarea>
       <label class="f">Products or links to mention</label><textarea id="pProd" rows="2">${esc(p.products)}</textarea>
-      <div class="row" style="margin-top:10px"><button class="sm" id="toCal">Put on calendar</button><button class="sm danger" id="delP">Delete project</button></div></div>
+      <div class="row" style="margin-top:10px"><button class="sm" id="toCal">Put on calendar</button><button class="sm danger" id="delP">Delete project</button></div></details>
   </div></div>`;
 
   // wiring
